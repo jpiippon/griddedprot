@@ -32,7 +32,7 @@ The R scripts (.R or .Rmd files) are numbered and include all relevant informati
 | `Codes/` | Main analysis scripts, numbered in run order (1 to 12) |
 | `Data/` | Input data and intermediate outputs |
 | `sensitivity_analysis/simulation_scripts` | Monte Carlo simulation scripts |
-| `Extended_data_and_figs/`, `Supplementary_materials/` | Extended data figures and supplementary analyses |
+| `Extended_data_and_figs/`, `Supplementary_materials/` | Figures (Fig. 7 + Supplement Figures) and supplementary analyses |
 
 ### Data availability
 
