@@ -1,0 +1,96 @@
+---
+title: "Supplementary combined energy"
+author: "JP"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+Run this after combined_protein_and_comparisons.Rmd
+
+
+# Calculate livestock contribution to total energy
+
+```{r}
+r_energy_combined_MM_perpix <-
+  classify(r_kcal_from_AGB_MM_perpix_mean, cbind(NA, 0)) +
+  classify(r_kcal_allcrops_sum_MM_perpix, cbind(NA, 0))
+names(r_energy_combined_MM_perpix) <- "combined_energy"
+
+
+
+# Grazing livestock's share of total kcal production on agricultural land OR  share of the total energy that originates from livestock
+r_share_of_total_energy_livestock <- 
+  100* (classify(r_kcal_from_AGB_MM_perpix_mean, cbind(NA,0)) / 
+          r_energy_combined_MM_perpix)
+names(r_share_of_total_energy_livestock) <-
+  "share_of_total_energy_livestock"
+
+plot(r_share_of_total_energy_livestock, 
+     main = "Contribution of livestock to total energy production")
+
+
+# SAVE
+# total combined energy
+writeRaster(r_energy_combined_MM_perpix,
+            here("Data", "Intermediate_input",
+                 "r_energy_combined_MM_perpix.tif"),
+            overwrite = TRUE)
+
+r_energy_combined_MM_perpix <-
+  here("Data", "Intermediate_input",
+       "r_energy_combined_MM_perpix.tif") |>
+  rast()
+
+
+writeRaster(r_share_of_total_energy_livestock,
+            here("Data", "Intermediate_input",
+                 "r_share_of_total_energy_livestock.tif"),
+            overwrite = TRUE)
+
+# Get the file
+r_share_of_total_energy_livestock <-
+  here("Data", "Intermediate_input",
+       "r_share_of_total_energy_livestock.tif") |>
+  rast()
+```
+
+# Results in kg per ha for figures
+
+```{r}
+
+################################################## total combined energy per ha 
+r_energy_combined_MM_ha <-
+  classify(r_kcal_from_AGB_MM_ha, cbind(NA, 0)) +
+  classify(r_kcal_allcrops_sum_MM_ha, cbind(NA, 0))
+
+names(r_energy_combined_MM_ha) <- "combined_energy"
+
+
+r_energy_combined_MM_ha <-
+  mask(r_energy_combined_MM_ha, r_fraction_gl_cl_total_0toNA)
+
+
+
+# SAVE
+writeRaster(r_energy_combined_MM_ha,
+            here("Data", "Intermediate_input",
+                 "r_energy_combined_MM_ha.tif"),
+            overwrite = TRUE)
+
+# Get the file
+r_energy_combined_MM_ha <-
+  here("Data", "Intermediate_input",
+       "r_energy_combined_MM_ha.tif") |>
+  rast()
+
+
+```
+
+
+
+# Global sums
+
+```{r}
+global(r_energy_combined_MM_perpix*1e6, "sum", na.rm = T)/1e12 
+
+```

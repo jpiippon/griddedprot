@@ -1,0 +1,1044 @@
+# Plot nutrients
+
+Tällä hetkellä prosenttilasku (uusi_nutr - vanha_nutr) / vanha_nutr
+
+
+#edited by reeti: update codes to account for new data and syntax (also save clean individual pngs for illustrator)
+
+```{r include=FALSE}
+
+# get the data:
+r_agb_prot_existing_plus_new_areas_kg_ha <-
+  here("Data", "Intermediate_input", "r_v5_agb_prot_existing_plus_new_areas_kg_ha.tif") %>% 
+  rast()
+
+r_crop_prot_existing_plus_new_areas_kg_ha <-
+  here("Data", "Intermediate_input", "r_v5_crop_prot_existing_plus_new_areas_kg_ha.tif") %>% 
+  rast()
+```
+
+
+```{r include=FALSE}
+
+
+# --------------------------------------------------------------------- Data
+# protein yields
+r_protein_from_AGB_kg_perpix
+r_prot_allcrops_sum_kg_perpix <- 1000* r_prot_allcrops_sum_mt_perpix
+
+
+
+# ------------------------------------------------  Data - all agricultural land
+  # existing + new areas
+# masan kartat
+r_agb_prot_when_alltoGL_kg_perpix <-
+  r_agb_prot_existing_plus_new_areas_kg_ha *
+  cellSize(r_agb_prot_existing_plus_new_areas_kg_ha, unit = "ha") *
+  r_fraction_gl_cl_total_0toNA
+names(r_agb_prot_when_alltoGL_kg_perpix) <- "prot_perpix_animals"
+
+r_crop_prot_when_alltoCL_kg_perpix <-
+  r_crop_prot_existing_plus_new_areas_kg_ha *
+  cellSize(r_crop_prot_existing_plus_new_areas_kg_ha, unit = "ha") *
+  r_fraction_gl_cl_total_0toNA
+names(r_crop_prot_when_alltoCL_kg_perpix) <- "prot_perpix_crops"
+
+
+
+
+# average nutrient content of crops and animals
+nutrients_avg_ASF_psf <- 
+  read_csv(here("Data", "input", "other", "nutrients_avg_ASF_psf.csv"))
+
+# ! Filter our Fluoride and Chromium since neither ASF or PSF have those!
+nutrients_avg_ASF_psf <- nutrients_avg_ASF_psf %>%
+  filter(Nutrient != "Fluoride", Nutrient != "Chromium") # !! 27 nutrients left
+
+
+ 
+# ASF_amountMG_in100g_protein tells how much nutrients there are in 100g of protein
+ # our protein amounts are in kg, so we need to multiply the nutrient content by 10
+nutrients_avg_ASF_psf <- nutrients_avg_ASF_psf |> 
+  mutate(ASF_amountMG_in1kg_protein = 10 *ASF_amountMG_in100g_protein,
+         PSF_amountMG_in1kg_protein = 10 *PSF_amountMG_in100g_protein,
+         
+         ASF_g_of_nutrients_in1kg_protein = (10 *ASF_amountMG_in100g_protein)/1e3,
+         PSF_g_of_nutrients_in1kg_protein = (10 *PSF_amountMG_in100g_protein)/1e3)
+
+
+nutrients_avg_ASF_psf
+
+
+
+# needed for plotting
+reg_wgs_simple <- 
+  ms_simplify(reg_wgs) |> 
+  filter(Region_new != "Ice")
+
+```
+
+
+# Convert protein yields to nutrients - ASF
+
+```{r}
+# Funktio, joka laskee ravintoaineiden määrän per hehtaari annetulle ravintoaineelle
+calculate_nutrients_perpix_ASF <- function(nutrient_name) {
+  
+  nutrient_amount_per_kg_protein <- nutrients_avg_ASF_psf %>%
+    filter(Nutrient == nutrient_name) %>%
+    pull(ASF_g_of_nutrients_in1kg_protein)
+  
+  r_nutrient_from_AGB_g_perpix <- r_protein_from_AGB_kg_perpix * nutrient_amount_per_kg_protein
+  names(r_nutrient_from_AGB_g_perpix) <- nutrient_name
+  
+  # Convert to per ha
+  # r_nutrient_from_AGB_g_ha <- r_nutrient_from_AGB_g_perpix /
+  #   (cellSize(r_nutrient_from_AGB_g_perpix, unit = "ha") *
+  #      r_fraction_gl_0toNA)
+  # 
+  # names(r_nutrient_from_AGB_g_ha)  <- nutrient_name
+  
+  return(r_nutrient_from_AGB_g_perpix)
+ 
+}
+
+# calculate_nutrients_per_ha_ASF("Calcium, Ca") # test
+
+r_nutrients_g_perpix_ASF <- 
+  map(nutrients_avg_ASF_psf$Nutrient, calculate_nutrients_perpix_ASF) |> 
+  rast() # per pix
+
+
+plot(r_nutrients_g_perpix_ASF)
+
+
+
+# Convert to per ha
+r_nutrients_g_perha_ASF <-
+  r_nutrients_g_perpix_ASF /
+  (cellSize(r_nutrients_g_perpix_ASF, unit = "ha") *
+     r_fraction_gl_0toNA)
+
+names(r_nutrients_g_perha_ASF)
+
+
+
+
+
+```
+
+# Convert protein yields to nutrients - PSF
+
+```{r}
+calculate_nutrients_perpix_psf <- function(nutrient_name) {
+  
+  nutrient_amount_per_kg_protein <- nutrients_avg_ASF_psf %>%
+    filter(Nutrient == nutrient_name) %>%
+    pull(PSF_g_of_nutrients_in1kg_protein)
+  
+  r_nutrient_from_crops_g_perpix <- r_prot_allcrops_sum_kg_perpix * nutrient_amount_per_kg_protein
+  names(r_nutrient_from_crops_g_perpix) <- nutrient_name
+  
+  # Convert to per ha
+  # r_nutrient_from_crops_g_per_ha <- r_nutrient_from_crops_g_perpix /
+  #   (cellSize(r_nutrient_from_crops_g_perpix, unit = "ha") *
+  #      r_fraction_cl_0toNA)
+  # 
+  # names(r_nutrient_from_crops_g_per_ha) <- nutrient_name
+  return(r_nutrient_from_crops_g_perpix)
+ 
+}
+
+# calculate_nutrients_per_ha_psf("Calcium, Ca") # test
+
+r_nutrients_g_perpix_psf <- 
+  map(nutrients_avg_ASF_psf$Nutrient, calculate_nutrients_perpix_psf) |> 
+  rast()
+
+#summary(r_nutrients_per_ha_psf)
+
+plot(r_nutrients_g_perpix_psf)
+
+
+# Convert to per ha
+r_nutrients_g_perha_psf <-
+  r_nutrients_g_perpix_psf /
+  (cellSize(r_nutrients_g_perpix_psf, unit = "ha") *
+     r_fraction_cl_0toNA)
+
+
+```
+
+
+
+# Combined nutrient production
+
+```{r}
+r_nutrients_g_perpix_combined <- 
+  classify(r_nutrients_g_perpix_ASF, cbind(NA, 0)) +
+  classify(r_nutrients_g_perpix_psf, cbind(NA, 0))
+
+r_nutrients_g_perpix_combined$Biotin |> plot() # only crops
+r_nutrients_g_perpix_combined$`Vitamin B-12` |> plot() # only animals
+
+writeRaster(r_nutrients_g_perpix_combined, filename = 
+              here("Data", "Intermediate_input", 
+                   "r_nutrients_g_perpix_combined.tif"),
+            overwrite = T)
+
+## Get the file
+r_nutrients_g_perpix_combined <- 
+  here("Data", "Intermediate_input", 
+       "r_nutrients_g_perpix_combined.tif") |> 
+  rast()
+
+```
+
+
+
+
+
+
+# Samat laskut mutta existing + new areas
+
+- Under scenarios "all to grazing land" or "all to cl"
+- Compare to existing production
+
+```{r}
+# -------------------------------------------------------------------- All to GL
+# Meaning there is only animal production, no crops
+calculate_nutrients_perpix_all_agrland_toGL <- function(nutrient_name) {
+  
+  nutrient_amount_per_kg_protein <- nutrients_avg_ASF_psf %>%
+    filter(Nutrient == nutrient_name) %>%
+    pull(ASF_g_of_nutrients_in1kg_protein)
+  
+  # AGB prot (i.e when all agrland converted to GL) --> how much nutrients in that?
+  r_nutrient_from_AGB_g_perpix <-   r_agb_prot_when_alltoGL_kg_perpix * 
+    nutrient_amount_per_kg_protein
+  
+  # Convert NA to 0
+  r_nutrient_from_AGB_g_perpix <- 
+    classify(r_nutrient_from_AGB_g_perpix, cbind(NA, 0))
+  
+  names(r_nutrient_from_AGB_g_perpix) <- nutrient_name
+  return(r_nutrient_from_AGB_g_perpix)
+ 
+}
+
+# Run function for all nutrients
+r_nutrients_g_perpix_all_agrland_toGL <- 
+  map(nutrients_avg_ASF_psf$Nutrient, calculate_nutrients_perpix_all_agrland_toGL) |> 
+  rast()
+
+
+#r_nutrients_g_perpix_ASF$`Iron, Fe` |> plot()
+r_nutrients_g_perpix_combined$`Iron, Fe` |> plot() 
+r_nutrients_g_perpix_all_agrland_toGL$`Iron, Fe` |> plot() # test
+
+# Calculate difference in % :
+# All to grazing land compared to existing nutrients production
+r_nutrient_yield_change_between_existing_to_AlltoGL <- 
+  100 * ((r_nutrients_g_perpix_all_agrland_toGL - r_nutrients_g_perpix_combined) / # !! not a ratio!
+           r_nutrients_g_perpix_combined)
+# Original: how much nutrients AGB + crops produce. New: how much nutrients all agr land produces when all is converted to grazing land. Now we calculate the difference
+# We must convert Inf values to 100 -- for example if there is no B12 in existing systen but there is B12 in a new, the difference is Inf. We want to show this as 100%
+
+r_nutrient_yield_change_between_existing_to_AlltoGL <-
+  ifel(r_nutrient_yield_change_between_existing_to_AlltoGL == Inf, 
+       100, 
+       r_nutrient_yield_change_between_existing_to_AlltoGL)
+
+#added by reeti (now maps wont have NA for some combos of nutrients and land use change scenarios, but 0% change instead)
+# (still needs to keep non agriculture cells as NA)
+# r_nutrient_yield_change_between_existing_to_AlltoGL <-
+#   ifel(is.nan(r_nutrient_yield_change_between_existing_to_AlltoGL),
+#        0,   # ← 0% change when both old and new = 0
+#        r_nutrient_yield_change_between_existing_to_AlltoGL)
+
+summary(r_nutrient_yield_change_between_existing_to_AlltoGL)
+
+
+
+
+
+# test with Biotin
+#r_nutrients_g_perpix_psf$Biotin |> plot() # crops have some (animals does not have)
+r_nutrients_g_perpix_combined$Biotin |> plot() # this one produced by crops (tested with global() function)
+r_nutrient_yield_change_between_existing_to_AlltoGL$Biotin |> plot() # -100 as all biotine production is lost if there are only animals
+
+# test with B12
+r_nutrients_g_perpix_psf$`Vitamin B-12` |> plot() # 0 for crops
+r_nutrients_g_perpix_combined$`Vitamin B-12` |> plot() # this one produced by animals
+r_nutrient_yield_change_between_existing_to_AlltoGL$`Vitamin B-12` |> plot() # 100 outside current gl areas?
+mask(r_nutrient_yield_change_between_existing_to_AlltoGL$`Vitamin B-12`,
+     mask(r_fraction_cl_0toNA, r_fraction_gl_0toNA, inverse = T)) |> plot() # yep, 100 outside current gl areas!
+
+
+
+
+
+
+
+
+
+
+
+# -------------------------------------------------------------------- All to CL
+# meaning there is only crops, not animals
+calculate_nutrients_perpix_all_agrland_toCL <- function(nutrient_name) {
+  
+  nutrient_amount_per_kg_protein <- nutrients_avg_ASF_psf %>%
+    filter(Nutrient == nutrient_name) %>%
+    pull(PSF_g_of_nutrients_in1kg_protein) # PSF since only crops here!
+  
+  # CL prot (i.e when all agrland converted to CL) --> how much nutrients in that?
+  r_nutrient_from_CL_g_perpix <-   r_crop_prot_when_alltoCL_kg_perpix * 
+    nutrient_amount_per_kg_protein
+  
+  # Convert NA to 0
+  r_nutrient_from_CL_g_perpix <- 
+    classify(r_nutrient_from_CL_g_perpix, cbind(NA, 0))
+  
+  names(r_nutrient_from_CL_g_perpix) <- nutrient_name
+  return(r_nutrient_from_CL_g_perpix)
+ 
+}
+
+r_nutrients_g_perpix_all_agrland_toCL <- 
+  map(nutrients_avg_ASF_psf$Nutrient, calculate_nutrients_perpix_all_agrland_toCL) |> 
+  rast()
+
+# Calculate difference in % :
+# All to CL compared to existing nutrients production
+r_nutrient_yield_change_between_existing_to_AlltoCL <- 
+  100* ((r_nutrients_g_perpix_all_agrland_toCL - r_nutrients_g_perpix_combined) /
+  r_nutrients_g_perpix_combined) 
+
+r_nutrient_yield_change_between_existing_to_AlltoCL <-
+  ifel(r_nutrient_yield_change_between_existing_to_AlltoCL == Inf, 
+       100, 
+       r_nutrient_yield_change_between_existing_to_AlltoCL)
+
+
+# #added by reeti (now maps wont have NA for some combos of nutrients and land use change scenarios, but 0% change instead) (was better without)
+# (still needs to keep non agriculture cells as NA)
+# r_nutrient_yield_change_between_existing_to_AlltoCL <-
+#   ifel(is.nan(r_nutrient_yield_change_between_existing_to_AlltoCL),
+#        0,   # ← 0% change when both old and new = 0
+#        r_nutrient_yield_change_between_existing_to_AlltoCL)
+
+summary(r_nutrient_yield_change_between_existing_to_AlltoCL)
+
+# test with Biotin
+r_nutrients_g_perpix_ASF$Biotin |> plot() # biotin 0 with animals
+r_nutrients_g_perpix_psf$Biotin |> plot() # crops have some 
+r_nutrients_g_perpix_combined$Biotin |> plot() # this one produced by crops (tested with global() function)
+r_nutrient_yield_change_between_existing_to_AlltoCL$Biotin |> plot() # 100 in areas with no existing crops (areas with no existing biotin)?
+mask(r_nutrient_yield_change_between_existing_to_AlltoCL$Biotin,
+     r_nutrients_g_perpix_psf$Biotin, inverse = T) |> plot() # yep, 100 in areas with no ex crops (with SI > 1)
+
+
+# mask(r_nutrient_yield_change_between_existing_to_AlltoCL$Biotin,
+#      mask(r_fraction_cl_0toNA, r_fraction_gl_0toNA, inverse = T)) |> 
+#   summary() # these "old cl only" areas already had biotin and cannot have any more (no gl to convert!)
+
+# test with B12
+r_nutrients_g_perpix_psf$`Vitamin B-12` |> plot() # 0 for crops
+r_nutrients_g_perpix_combined$`Vitamin B-12` |> plot() # this one produced by animals
+r_nutrient_yield_change_between_existing_to_AlltoCL$`Vitamin B-12` |> plot() # -100 everywhere as no animals anymore
+
+
+```
+
+
+# Recode: does nutrient yield change or not?
+
+- if change -100 to -0% = "decrease" (was -100to.25)
+
+```{r}
+# Define the recoding matrix
+rcl_nutrient_change_recoding <- 
+  c(-Inf, -25, 0, # decrease
+    -25, Inf, 1) %>% # same or increase
+  matrix(., ncol=3, byrow = TRUE)
+
+rcl_nutrient_change_recoding
+
+# Recode All to GL
+r_nutrient_yield_change_between_existing_to_AlltoGL_recoded <- 
+  classify(r_nutrient_yield_change_between_existing_to_AlltoGL, 
+           rcl_nutrient_change_recoding, 
+           right = TRUE, 
+           include.lowest = TRUE)
+
+# Recode All to CL
+r_nutrient_yield_change_between_existing_to_AlltoCL_recoded <- 
+  classify(r_nutrient_yield_change_between_existing_to_AlltoCL, 
+           rcl_nutrient_change_recoding, 
+           right = TRUE, 
+           include.lowest = TRUE)
+
+
+# Sums
+# All to GL
+r_nutrient_yield_change_between_existing_to_AlltoGL_recoded_sum <- 
+  sum(r_nutrient_yield_change_between_existing_to_AlltoGL_recoded, na.rm = T)
+
+# All to CL
+r_nutrient_yield_change_between_existing_to_AlltoCL_recoded_sum <- 
+  sum(r_nutrient_yield_change_between_existing_to_AlltoCL_recoded, na.rm = T)
+
+# use as a mask to "All to GL" map (select how many nutrients should remain the same)
+plot(r_nutrient_yield_change_between_existing_to_AlltoGL_recoded_sum) 
+# use as a mask to "All to CL" map
+plot(r_nutrient_yield_change_between_existing_to_AlltoCL_recoded_sum) 
+
+# Katso tarkkaan mitä arvot keskimäärin ovat -- esim missä gte 21
+r_nutrient_yield_change_between_existing_to_AlltoGL_recoded_sum_gte21 <-
+  ifel(r_nutrient_yield_change_between_existing_to_AlltoGL_recoded_sum >= 21, 
+       r_nutrient_yield_change_between_existing_to_AlltoGL_recoded_sum, 
+       NA)
+
+r_nutrient_yield_change_between_existing_to_AlltoCL_recoded_sum_gte21 <-
+  ifel(r_nutrient_yield_change_between_existing_to_AlltoCL_recoded_sum >= 21, 
+       r_nutrient_yield_change_between_existing_to_AlltoCL_recoded_sum, 
+       NA)
+
+plot(r_nutrient_yield_change_between_existing_to_AlltoGL_recoded_sum_gte21)
+plot(r_nutrient_yield_change_between_existing_to_AlltoCL_recoded_sum_gte21)
+# Interpretation:
+# those could be used as mask: shift in land use only happen when max 6/27 of other nutrients decrease (i.e., 21/27 remains about the same or increase)
+
+# SAVE mask - used when doing final maps for the main article
+writeRaster(
+  r_nutrient_yield_change_between_existing_to_AlltoGL_recoded_sum_gte21, 
+  filename = here("Data", "Intermediate_input",
+    "r_nutrient_yield_change_between_existing_to_AlltoGL_recoded_sum_gte21.tif"), 
+            overwrite = TRUE)
+
+writeRaster(
+  r_nutrient_yield_change_between_existing_to_AlltoCL_recoded_sum_gte21, 
+  filename = here("Data", "Intermediate_input",
+    "r_nutrient_yield_change_between_existing_to_AlltoCL_recoded_sum_gte21.tif"), 
+            overwrite = TRUE)
+
+
+# get the files
+r_nutrient_yield_change_between_existing_to_AlltoGL_recoded_sum_gte21 <-
+  here("Data", "Intermediate_input",
+    "r_nutrient_yield_change_between_existing_to_AlltoGL_recoded_sum_gte21.tif") |> rast()
+
+r_nutrient_yield_change_between_existing_to_AlltoCL_recoded_sum_gte21 <-
+  here("Data", "Intermediate_input",
+    "r_nutrient_yield_change_between_existing_to_AlltoCL_recoded_sum_gte21.tif") |> rast()
+
+
+
+```
+
+
+
+# Plot nutrient productions for ALL nutrients
+
+```{r}
+r_nutrients_g_perha_ASF_0toNA <- 
+  classify(r_nutrients_g_perha_ASF, cbind(0, NA)) 
+
+
+# Valitse värit ja katkoviivat
+pal_bilbao <- scico(n = 7, palette = "bilbao", end = 0.9, direction = -1)
+breakvals <- c(0, 0.001, 1, 10, 100, 1000, 10000, Inf)
+breaknames <- c("<0.001", "0.001-1", "1-10", "10-100", "100-1000", "1000-10000", ">10000")
+
+
+# Luo kartat jokaiselle ravintoaineelle ja yhdistä ne facetoiduksi kartaksi
+plt_nutrients_map_ASF <- 
+  tm_shape(r_nutrients_g_perha_ASF_0toNA) +
+  tm_raster(palette = pal_bilbao, breaks = breakvals, 
+            labels = breaknames) +
+  tm_layout(
+    main.title = "Nutrient production in ASF",
+    main.title.position = "left", 
+    legend.outside = TRUE, 
+    legend.outside.position = "bottom",
+    frame = F) +
+  tm_facets(ncol = 4 , free.coords = FALSE) +
+  tm_shape(reg_wgs_simple) + 
+  tm_borders(col = NA,  lwd = 0.5)
+
+
+# FIX: reduce facets per row (or increase as needed)
+plt_nutrients_map_ASF <- plt_nutrients_map_ASF +
+  tm_facets(ncol = 3, free.coords = FALSE)
+
+# plt_nutrients_map_ASF
+
+
+
+
+
+
+
+# ------------------------------------------------------------- PSF
+r_nutrients_g_perha_psf_0toNA <- 
+  classify(r_nutrients_g_perha_psf, cbind(0, NA))
+
+
+plt_nutrients_map_PSF <- 
+  tm_shape(r_nutrients_g_perha_psf_0toNA) +
+  tm_raster(palette = pal_bilbao, breaks = breakvals, labels = breaknames) +
+  tm_layout( main.title = "Nutrient production in PSF",
+    main.title.position = "left", 
+    legend.outside = TRUE, 
+    legend.outside.position = "bottom",
+    frame = F) +
+  tm_facets(ncol = 4 , free.coords = FALSE) +
+  tm_shape(reg_wgs_simple) + 
+  tm_borders(col = NA,  lwd = 0.5)
+
+# plt_nutrients_map_PSF
+
+
+
+
+## Save plots
+tmap_save(plt_nutrients_map_ASF, filename =
+            here("Supplementary_materials", "Figures_supplementary",
+                 "Nutrients_per_haASF.pdf"))
+
+tmap_save(plt_nutrients_map_PSF, filename =
+            here("Supplementary_materials", "Figures_supplementary",
+                 "Nutrients_per_haPSF.pdf"))
+
+# save as png and 500 dpi
+#tmap_save(plt_nutrients_map_ASF, filename =
+#            here("Supplementary_materials", "Figures_supplementary",
+#                 "Nutrients_per_haASF.png"), dpi = 500)
+
+#tmap_save(plt_nutrients_map_PSF, filename =
+#            here("Supplementary_materials", "Figures_supplementary",
+#                 "Nutrients_per_haPSF.png"), dpi = 500)
+
+
+# FIX: save with explicit size (PDF and PNG)
+tmap_save(plt_nutrients_map_ASF,
+          filename = here("Supplementary_materials-revised","Figures_supplementary","Nutrients_per_haASF.pdf"),
+          width = 14, height = 10, units = "in")
+
+tmap_save(plt_nutrients_map_ASF,
+          filename = here("Supplementary_materials-revised","Figures_supplementary","Nutrients_per_haASF.png"),
+          width = 14, height = 10, units = "in", dpi = 500)
+
+
+```
+
+
+
+```{r}
+# --- Save individual clean PNGs per nutrient production, g/ha (no title, no legend) ---
+
+# Make sure these exist from the faceted nutrient plots section
+r_nutrients_g_perha_ASF_0toNA <- 
+  classify(r_nutrients_g_perha_ASF, cbind(0, NA)) 
+
+r_nutrients_g_perha_psf_0toNA <- 
+  classify(r_nutrients_g_perha_psf, cbind(0, NA))
+
+# Colors and breaks for nutrient production maps
+pal_bilbao <- scico(n = 7, palette = "bilbao", end = 0.9, direction = -1)
+
+breakvals <- c(0, 0.001, 1, 10, 100, 1000, 10000, Inf)
+
+breaknames <- c(
+  "<0.001",
+  "0.001-1",
+  "1-10",
+  "10-100",
+  "100-1000",
+  "1000-10000",
+  ">10000"
+)
+
+walk2(
+  breaknames, pal_bilbao,
+  ~cat(sprintf("  %-20s  %s\n", .x, .y))
+)
+
+# Output folders
+dir_PSF <- here(
+  "Supplementary_materials", "Figures_supplementary",
+  "Nutrient_PSF_individual"
+)
+
+dir_ASF <- here(
+  "Supplementary_materials", "Figures_supplementary",
+  "Nutrient_ASF_individual"
+)
+
+dir.create(dir_PSF, showWarnings = FALSE, recursive = TRUE)
+dir.create(dir_ASF, showWarnings = FALSE, recursive = TRUE)
+
+# Iterate over all 27 nutrients
+walk(nutrients_avg_ASF_psf$Nutrient, function(nutr) {
+  
+  # Clean nutrient name for filename
+  nutr_clean <- gsub("[^A-Za-z0-9]", "_", nutr)
+  nutr_clean <- gsub("__+", "_", nutr_clean)
+  nutr_clean <- gsub("^_|_$", "", nutr_clean)
+  
+  # ------------------------------------------------------------- ASF
+  p_asf <- tm_shape(r_nutrients_g_perha_ASF_0toNA[[nutr]]) +
+    tm_raster(
+      col.scale = tm_scale_intervals(
+        values   = pal_bilbao,
+        breaks   = breakvals,
+        labels   = breaknames,
+        value.na = "transparent"
+      ),
+      col.legend = tm_legend_hide()
+    ) +
+    tm_shape(reg_wgs_simple) +
+    tm_borders(col = "grey30", lwd = 0.4) +
+    tm_layout(
+      frame          = FALSE,
+      bg.color       = "transparent",
+      outer.bg.color = "transparent",
+      legend.show    = FALSE
+    )
+  
+  tmap_save(
+    p_asf,
+    filename = file.path(dir_ASF, paste0(nutr_clean, "_ASF_g_perha.png")),
+    width = 6.7,
+    height = 3.5,
+    units = "in",
+    dpi = 400,
+    bg = "transparent"
+  )
+  
+  # ------------------------------------------------------------- PSF
+  p_psf <- tm_shape(r_nutrients_g_perha_psf_0toNA[[nutr]]) +
+    tm_raster(
+      col.scale = tm_scale_intervals(
+        values   = pal_bilbao,
+        breaks   = breakvals,
+        labels   = breaknames,
+        value.na = "transparent"
+      ),
+      col.legend = tm_legend_hide()
+    ) +
+    tm_shape(reg_wgs_simple) +
+    tm_borders(col = "grey30", lwd = 0.4) +
+    tm_layout(
+      frame          = FALSE,
+      bg.color       = "transparent",
+      outer.bg.color = "transparent",
+      legend.show    = FALSE
+    )
+  
+  tmap_save(
+    p_psf,
+    filename = file.path(dir_PSF, paste0(nutr_clean, "_PSF_g_perha.png")),
+    width = 6.7,
+    height = 3.5,
+    units = "in",
+    dpi = 400,
+    bg = "transparent"
+  )
+  
+  message(sprintf("Saved: %s", nutr))
+})
+
+message("Done — 27 ASF + 27 PSF clean nutrient production PNGs saved.")
+
+
+```
+
+
+# Plot nutrient change (S4, S5)
+
+- between existing and all to GL
+- between existing and all to CL
+
+```{r}
+# pal_nutrient_change <- 
+#   c("#1933B2",
+#     "#FFFF66", "#C2E966", "#97CA6C", "#7AAD73", "#5F917A")
+
+pal_nutrient_change <-  
+  scico(n = 7, palette = "roma", begin = 0.1, end = 0.9, direction = -1) 
+
+
+breakvals <- c(-Inf, -50, -25, 0, 25, 50,  100, Inf)
+breaknames <- c("-100 to -50", "-50 to -25", "No change", "25 to 50", "50 to 100", "> 100")
+
+
+# Nutrient change: existing to All to GL scenario
+plt_r_nutrient_yield_change_between_existing_to_AlltoGL <- 
+    tm_shape(r_nutrient_yield_change_between_existing_to_AlltoGL) +
+    tm_raster(palette = pal_nutrient_change, 
+              breaks = breakvals, labels = breaknames) +
+    tm_layout(
+      main.title = "Nutrient yield change: existing to 'All to GL' scenario",
+    main.title.position = "left", 
+    legend.outside = TRUE, 
+    legend.outside.position = "bottom",
+    frame = F) +
+  tm_facets(ncol = 4 , free.coords = FALSE) +
+  tm_shape(reg_wgs_simple) + 
+  tm_borders(col = NA,  lwd = 0.5)
+
+
+# Nutrient change: existing to All to CL scenario
+plt_r_nutrient_yield_change_between_existing_to_AlltoCL <- 
+    tm_shape(r_nutrient_yield_change_between_existing_to_AlltoCL) +
+    tm_raster(palette = pal_nutrient_change, breaks = breakvals, labels = breaknames) +
+    tm_layout(
+      main.title = "Nutrient yield change: existing to 'All to CL' scenario",
+    main.title.position = "left", 
+    legend.outside = TRUE, 
+    legend.outside.position = "bottom",
+    frame = F) +
+  tm_facets(ncol = 4 , free.coords = FALSE) +
+  tm_shape(reg_wgs_simple) + 
+  tm_borders(col = NA,  lwd = 0.5)
+
+
+# Save
+# tmap_save(plt_nutrients_map_ASF, filename =
+#             here("Supplementary_materials", "Figures_supplementary",
+#                  "Nutrients_per_haASF.pdf"))
+# 
+# tmap_save(plt_nutrients_map_PSF, filename =
+#             here("Supplementary_materials", "Figures_supplementary",
+#                  "Nutrients_per_haPSF.pdf"))
+
+#tmap_save(plt_r_nutrient_yield_change_between_existing_to_AlltoGL, filename =
+#            here("Supplementary_materials", "Figures_supplementary",
+#                 "Nutrient_change_existing_to_AlltoGL.pdf"))
+
+#tmap_save(plt_r_nutrient_yield_change_between_existing_to_AlltoCL, filename =
+#            here("Supplementary_materials", "Figures_supplementary",
+#                 "Nutrient_change_existing_to_AlltoCL.pdf"))
+
+
+# save with png too with dpi = 500
+#tmap_save(plt_r_nutrient_yield_change_between_existing_to_AlltoGL, filename =
+#            here("Supplementary_materials", "Figures_supplementary",
+#                 "Nutrient_change_existing_to_AlltoGL.png"), dpi = 500)
+
+#tmap_save(plt_r_nutrient_yield_change_between_existing_to_AlltoCL, filename =
+#            here("Supplementary_materials", "Figures_supplementary",
+#                 "Nutrient_change_existing_to_AlltoCL.png"), dpi = 500)
+
+# reduce facets, tighten margins and legend size
+plt_r_nutrient_yield_change_between_existing_to_AlltoGL <-
+  plt_r_nutrient_yield_change_between_existing_to_AlltoGL +
+  tm_facets(ncol = 2, free.coords = FALSE) +
+  tm_layout(
+    inner.margins = c(0.01, 0.01, 0.01, 0.01),
+    legend.outside = TRUE,
+    legend.outside.position = "bottom",
+    legend.outside.size = 0.12,
+    frame = FALSE
+  )
+
+plt_r_nutrient_yield_change_between_existing_to_AlltoCL <-
+  plt_r_nutrient_yield_change_between_existing_to_AlltoCL +
+  tm_facets(ncol = 2, free.coords = FALSE) +
+  tm_layout(
+    inner.margins = c(0.01, 0.01, 0.01, 0.01),
+    legend.outside = TRUE,
+    legend.outside.position = "bottom",
+    legend.outside.size = 0.12,
+    frame = FALSE
+  )
+
+# save with explicit size (increase if you still see the error)
+tmap_save(plt_r_nutrient_yield_change_between_existing_to_AlltoGL,
+          filename = here("Supplementary_materials","Figures_supplementary","Nutrient_change_existing_to_AlltoGL.pdf"),
+          width = 6.7, height = 9.7, units = "in", dpi = 300)
+
+tmap_save(plt_r_nutrient_yield_change_between_existing_to_AlltoGL,
+          filename = here("Supplementary_materials","Figures_supplementary","Nutrient_change_existing_to_AlltoGL.png"),
+          width = 6.7, height = 9.7, units = "in", dpi = 500)
+
+tmap_save(plt_r_nutrient_yield_change_between_existing_to_AlltoCL, filename =
+            here("Supplementary_materials", "Figures_supplementary",
+                 "Nutrient_change_existing_to_AlltoCL.pdf"),
+                 width = 6.7, height = 9.7, units = "in", dpi = 500)
+
+tmap_save(plt_r_nutrient_yield_change_between_existing_to_AlltoCL, filename =
+            here("Supplementary_materials", "Figures_supplementary",
+                 "Nutrient_change_existing_to_AlltoCL.png"), 
+                 width = 6.7, height = 9.7, units = "in", dpi = 500)
+
+
+
+# pal_nutrient_change <- 
+#   c("#1933B2",
+#     "#FFFF66", "#C2E966", "#97CA6C", "#7AAD73", "#5F917A")
+
+pal_nutrient_change <-  
+  scico(n = 7, palette = "roma", begin = 0.1, end = 0.9, direction = -1) 
+
+
+breakvals <- c(-Inf, -50, -25, 0, 25, 50,  100, Inf)
+breaknames <- c("-100 to -50", "-50 to -25", "No change", "25 to 50", "50 to 100", "> 100")
+
+
+# Nutrient change: existing to All to GL scenario
+plt_r_nutrient_yield_change_between_existing_to_AlltoGL <- 
+    tm_shape(r_nutrient_yield_change_between_existing_to_AlltoGL) +
+    tm_raster(palette = pal_nutrient_change, 
+              breaks = breakvals, labels = breaknames) +
+    tm_layout(
+      main.title = "Nutrient yield change: existing to 'All to GL' scenario",
+    main.title.position = "left", 
+    legend.outside = TRUE, 
+    legend.outside.position = "bottom",
+    frame = F) +
+  tm_facets(ncol = 4 , free.coords = FALSE) +
+  tm_shape(reg_wgs_simple) + 
+  tm_borders(col = NA,  lwd = 0.5)
+
+
+# Nutrient change: existing to All to CL scenario
+plt_r_nutrient_yield_change_between_existing_to_AlltoCL <- 
+    tm_shape(r_nutrient_yield_change_between_existing_to_AlltoCL) +
+    tm_raster(palette = pal_nutrient_change, breaks = breakvals, labels = breaknames) +
+    tm_layout(
+      main.title = "Nutrient yield change: existing to 'All to CL' scenario",
+    main.title.position = "left", 
+    legend.outside = TRUE, 
+    legend.outside.position = "bottom",
+    frame = F) +
+  tm_facets(ncol = 4 , free.coords = FALSE) +
+  tm_shape(reg_wgs_simple) + 
+  tm_borders(col = NA,  lwd = 0.5)
+
+
+# Save
+# tmap_save(plt_nutrients_map_ASF, filename =
+#             here("Supplementary_materials", "Figures_supplementary",
+#                  "Nutrients_per_haASF.pdf"))
+# 
+# tmap_save(plt_nutrients_map_PSF, filename =
+#             here("Supplementary_materials", "Figures_supplementary",
+#                  "Nutrients_per_haPSF.pdf"))
+
+tmap_save(plt_r_nutrient_yield_change_between_existing_to_AlltoGL, filename =
+            here("Supplementary_materials", "Figures_supplementary",
+                 "Nutrient_change_existing_to_AlltoGL.pdf"),
+                 width = 6.7, height = 9.7, units = "in", dpi = 500)
+
+tmap_save(plt_r_nutrient_yield_change_between_existing_to_AlltoCL, filename =
+            here("Supplementary_materials", "Figures_supplementary",
+                 "Nutrient_change_existing_to_AlltoCL.pdf"),
+                 width = 6.7, height = 9.7, units = "in", dpi = 500)
+
+
+# save with png too with dpi = 500
+tmap_save(plt_r_nutrient_yield_change_between_existing_to_AlltoGL, filename =
+            here("Supplementary_materials", "Figures_supplementary",
+                 "Nutrient_change_existing_to_AlltoGL.png"), 
+                 width = 6.7, height = 9.7, units = "in", dpi = 500)
+
+tmap_save(plt_r_nutrient_yield_change_between_existing_to_AlltoCL, filename =
+            here("Supplementary_materials", "Figures_supplementary",
+                 "Nutrient_change_existing_to_AlltoCL.png"), 
+                 width = 6.7, height = 9.7, units = "in", dpi = 500)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+# --- Save individual clean PNGs per nutrient (no title, no legend) ---
+
+
+
+# change negative values to get red colors and positive to get blue
+pal_nutrient_change <- scico(n = 7, palette = "roma",
+                              begin = 0.1, end = 0.9, direction = 1)
+breakvals  <- c(-Inf, -75, -50, -25, 25, 50, 75, Inf)
+breaknames <- c("-100 to -75%", "-75 to -50%", "-50 to -25%",
+                "No change", "+25 to 50%", "+50 to 75%", "> +75%")
+
+walk2(breaknames, pal_nutrient_change,
+      ~cat(sprintf("  %-20s  %s\n", .x, .y)))
+
+
+  # -100 to -75%          #974D13
+  # -75 to -50%           #B2852D
+  # -50 to -25%           #CEC46B
+  # No change             #C0E9C2
+  # +25 to 50%            #72CED5
+  # +50 to 75%            #3495C3
+  # > +75%                #1E5FAC
+
+# output folders
+dir_gl <- here("Supplementary_materials", "Figures_supplementary",
+               "Nutrient_change_AlltoGL_individual")
+dir_cl <- here("Supplementary_materials", "Figures_supplementary",
+               "Nutrient_change_AlltoCL_individual")
+dir.create(dir_gl, showWarnings = FALSE, recursive = TRUE)
+dir.create(dir_cl, showWarnings = FALSE, recursive = TRUE)
+
+# iterate over all 27 nutrients
+walk(nutrients_avg_ASF_psf$Nutrient, function(nutr) {
+
+  # clean nutrient name for filename (remove commas, spaces etc.)
+  nutr_clean <- gsub("[^A-Za-z0-9]", "_", nutr) |> gsub("__+", "_", x = _)
+
+  # --- AlltoGL ---
+  p_gl <- tm_shape(r_nutrient_yield_change_between_existing_to_AlltoGL[[nutr]]) +
+    tm_raster(
+      col.scale = tm_scale_intervals(
+        values   = pal_nutrient_change,
+        breaks   = breakvals,
+        labels   = breaknames,
+        value.na = "transparent"
+      ),
+      col.legend = tm_legend_hide()
+    ) +
+    tm_shape(reg_wgs_simple) +
+    tm_borders(col = "grey30", lwd = 0.4) +
+    tm_layout(
+      frame          = FALSE,
+      bg.color       = "transparent",
+      outer.bg.color = "transparent",
+      legend.show    = FALSE
+    )
+
+  tmap_save(
+    p_gl,
+    filename = file.path(dir_gl, paste0(nutr_clean, ".png")),
+    width = 6.7, height = 3.5, units = "in", dpi = 400,
+    bg = "transparent"
+  )
+
+  # --- AlltoCL ---
+  p_cl <- tm_shape(r_nutrient_yield_change_between_existing_to_AlltoCL[[nutr]]) +
+    tm_raster(
+      col.scale = tm_scale_intervals(
+        values   = pal_nutrient_change,
+        breaks   = breakvals,
+        labels   = breaknames,
+        value.na = "transparent"
+      ),
+      col.legend = tm_legend_hide()
+    ) +
+    tm_shape(reg_wgs_simple) +
+    tm_borders(col = "grey30", lwd = 0.4) +
+    tm_layout(
+      frame          = FALSE,
+      bg.color       = "transparent",
+      outer.bg.color = "transparent",
+      legend.show    = FALSE
+    )
+
+  tmap_save(
+    p_cl,
+    filename = file.path(dir_cl, paste0(nutr_clean, ".png")),
+    width = 6.7, height = 3.5, units = "in", dpi = 400,
+    bg = "transparent"
+  )
+
+  message(sprintf("Saved: %s", nutr))
+})
+
+message("Done — 27 AlltoGL + 27 AlltoCL clean PNGs saved.")
+
+
+
+
+
+
+
+```
+
+# Global sums
+
+```{r}
+# ASF
+global(r_nutrients_g_perpix_ASF, sum, na.rm = TRUE)/1e9 # million kg
+
+# PSF
+global(r_nutrients_g_perpix_psf, sum, na.rm = TRUE)/1e8 # million kg
+
+
+# make a tibble and round
+nutrients_global_sums <-
+  tibble(
+  Nutrient = names(r_nutrients_g_perpix_ASF),
+  ASF = pull(round(global(r_nutrients_g_perpix_ASF, sum, na.rm = TRUE)/1e9, 4)),
+  PSF = pull(round(global(r_nutrients_g_perpix_psf, sum, na.rm = TRUE)/1e9, 4
+) )) |> 
+  tibble()
+
+# 
+# test also
+# nutrients_for_sm_flextable <- nutrients_for_sm %>% 
+#   flextable(., cwidth = 1)
+# 
+# # Give more understandable but short names for table
+# nutrients_for_sm_flextable <- 
+#   nutrients_for_sm_flextable |>
+#   flextable::set_header_labels(
+#     Nutrient = "Nutrient",
+#     recommendation_mg = "Recom.(mg)",
+#     ASF_amountMG_in100g_product = "ASF (mg/100g)",
+#     PSF_amountMG_in100g_product = "PSF (mg/100g)",
+#     ASF_mean_perc_of_recom = "ASF (% of recom.)",
+#     PSF_mean_perc_of_recom = "PSF (% of recom.)"
+#   )
+# 
+# # # Reduce padding and use autofit to adjust column width
+# #digestibility_flextable <- flextable::autofit(digestibility_flextable)
+# nutrients_for_sm_flextable <-
+#   flextable::fontsize(nutrients_for_sm_flextable, size = 8)
+# nutrients_for_sm_flextable
+# 
+# # Save as a docx file
+# flextable::save_as_docx(nutrients_for_sm_flextable,
+#                         path = here("Data", "Supplementary", "nutrients_for_sm.docx"))
+
+# do the same but all with piping and shorter code
+nutrients_global_sums |>
+  flextable(cwidth = 1) |>
+  flextable::set_header_labels(
+    Nutrient = "Nutrient",
+    ASF = "ASF (million kg)",
+    PSF = "PSF (million kg)"
+  ) |>
+  flextable::fontsize(size = 8) |>
+  flextable::save_as_docx(path = here( "Supplementary_materials", "nutrients_global_sums.docx"))
+
+
+
+
+
+
+
+
+```
+

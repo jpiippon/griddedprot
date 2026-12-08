@@ -1,0 +1,1409 @@
+GAEZ v4: what could the yields be outside current cl areas?
+
+
+Workflow :  
+1) Identify areas where a transition from gl (grassland) to cl (cropland) is possible.  
+2) Retrieve the potential crop yield levels suggested by GAEZ for these areas.  
+3) Examine what proportion of cropland is utilized by different crops according to SPAM data (e.g., wheat 30% and maize 70% of the total cropland use for these crops).  
+   --> This analysis is conducted at the admin1 level (country-level data is too coarse).  
+4) Calculate GAEZ yields for different crops, converting them from dry matter to fresh yields.  
+5) Convert the yields of different crops into protein content and combine the results.  
+
+
+# Relevant area for GAEZ crops
+
+```{r}
+# Grazing lands areas (gl) where no cropland (cl) currently exists.
+# Additionally: Exclude areas where SI < 1.
+gl_areas_with_no_current_cl <- 
+  mask(r_fraction_gl_0toNA, # data in another script
+       r_fraction_cl_0toNA, 
+       inverse = T)
+plot(gl_areas_with_no_current_cl, main = "gl areas with no current cl")
+
+# SI_5arcmin already correct SI data
+gl_areas_with_no_current_cl_with_SIgte1 <-
+  mask(gl_areas_with_no_current_cl,
+       ifel(SI_5arcmin < 1, NA, SI_5arcmin) ) 
+
+plot(gl_areas_with_no_current_cl_with_SIgte1, 
+     main = "suitable gl areas with no current cl")
+
+gl_areas_with_no_current_cl_with_SIgte1
+
+
+# GAEZ x crop mix is now used on grazing land where there is NO RAINFED (_R) cropland:
+# grazing-only cells (as before) PLUS cells whose SPAM cropland has no _R area at all. SI >= 1 as before.
+# Cells that do have _R area use the rainfed _R yield instead (see the "existing + new" chunks below).
+r_fraction_cl_R <- rast(here("Data", "Intermediate_input", "r_fraction_cl_R_with_27_spamcrops_Rnew.tif"))
+r_fraction_cl_R_0toNA <- classify(r_fraction_cl_R, cbind(0, NA))
+
+gl_areas_with_no_current_cl_R <- 
+  mask(r_fraction_gl_0toNA, r_fraction_cl_R_0toNA, inverse = T)
+
+gl_areas_gaez_R_SIgte1 <-
+  mask(gl_areas_with_no_current_cl_R,
+       ifel(SI_5arcmin < 1, NA, SI_5arcmin))
+
+cat(sprintf("GAEZ area (grazing land ha, SI>=1): old %.1f Mha | new (no _R cropland) %.1f Mha\n",
+  global(gl_areas_with_no_current_cl_with_SIgte1 * cellSize(template_rast_5arcmin, unit = "ha"), "sum", na.rm = TRUE)[[1]] / 1e6,
+  global(gl_areas_gaez_R_SIgte1 * cellSize(template_rast_5arcmin, unit = "ha"), "sum", na.rm = TRUE)[[1]] / 1e6))
+
+```
+
+# GAEZ attainable yields
+
+Convert GAEZ yields from dry matter (DM) to fresh yields, because SPAM data is in fresh yields.
+
+
+```{r}
+# CHANGE TO (loads v5 folder directly):
+r_attainable_yield <-
+  list.files(here("Data", "Input", "gaez", "gaez_v5_att_yields",
+                  "GAEZ-V5-RES05-YCX-HP0120-AGERA5-HIST-SUB-LRLM"),
+             pattern = "\\.tif$", full.names = TRUE) |>
+  map(rast) |>
+  rast()
+
+r_attainable_yield # 48 lyr
+names(r_attainable_yield) # 48 lyr
+r_attainable_yield$ycLr_con |> plot()
+
+# Create df of the GAEZ names under Theme ID 4 'Suitability and Attainable Yield'
+gaez_names <-  tibble(
+  Crop_acronym = c("alf", "ban", "bck", "brl", "bsg", "cab", "car", "chk", "cit", "coc", 
+                   "cof", "con", "cot", "cow", "csv", "flx", "fml", "grd", "grm", "jtr", 
+                   "mis", "mze", "nap", "oat", "olp", "olv", "oni", "pea", "phb", "pig", 
+                   "pml", "rcd", "rcg", "rcw", "rsd", "rub", "rye", "sfl", "soy", "spo", 
+                   "srg", "sub", "suc", "swg", "tea", "tob", "tom", "whe", "wpo", "yam"),
+  Crop_name = c("Alfalfa", "Banana", "Buckwheat", "Barley", "Biomass sorghum", "Cabbage", 
+                "Carrot", "Chickpea", "Citrus", "Cocoa", "Coffee", "Coconut", "Cotton", 
+                "Cowpea", "Cassava", "Flax", "Foxtail millet", "Groundnut", "Gram", "Jatropha", 
+                "Miscanthus", "Maize", "Napier grass", "Oat", "Oil palm", "Olive", "Onion", 
+                "Dry pea", "Phaseolus bean", "Pigeonpea", "Pearl millet", "Dryland rice", 
+                "Reed canary grass", "Wetland rice", "Rapeseed", "Rubber", "Rye", "Sunflower", 
+                "Soybean", "Sweet potato", "Sorghum", "Sugar beet", "Sugar cane", "Switchgrass", 
+                "Tea", "Tobacco", "Tomato", "Wheat", "White potato", "Yam"))
+
+
+# Tibble of GAEZ crop names combined with SPAM crops names
+# Includes also conversio factor that GAEZ has used to conver fresh yields to DM yields
+# conversion factors can be found in table 9-1 in gaez documentation pdf
+combined_data_gaez_spam <- tribble(
+  ~gaezname, ~gaez_long_name, ~spamname, ~spam_long_name, ~conversion_factor,
+  "ban", "Banana", "BANA", "Bananas", 0.25,
+  "brl", "Barley", "BARL", "Barley and products", 0.87,
+  "chk", "Chickpea", "CHIC", "Pulses, Other and products", 1.00,
+  "con", "Coconut", "CNUT", "Coconuts - Incl Copra", 1.00,
+  "cow", "Cowpea", "COWP", "Pulses, Other and products", 1.00,
+  "csv", "Cassava", "CASS", "Cassava and products", 0.35,
+  "grd", "Groundnut", "GROU", "Groundnuts", 0.65,
+  "mze", "Maize", "MAIZ", "Maize and products", 0.86,
+  "soy", "Soybean", "SOYB", "Soybeans", 0.90,
+  "srg", "Sorghum", "SORG", "Sorghum and products", 0.87,
+  "whe", "Wheat", "WHEA", "Wheat and products", 0.87,
+  "pml", "Pearl millet", "PMIL", "Millet and products", 0.90,
+  "phb", "Phaseolus bean", "BEAN", "Beans", 1.00,
+  "pig", "Pigeonpea", "PIGE", "Pulses, Other and products", 1.00,
+  "spo", "Sweet potato", "SWPO", "Sweet potatoes", 0.25,
+  "wpo", "White potato", "POTA", "Potatoes and products", 0.20,
+  "yam", "Yam", "YAMS", "Yams", 0.35,
+  "pea", "Dry pea", "OPUL", "Pulses, Other and products", 1.00,
+  "rcd", "Dryland rice", "DRYLANDRICE", "Rice and products", 0.87,
+  "rcw", "Wetland rice", "WETLANDRICE", "Rice and products", 0.87,
+  "tom", "Tomato", "VEGETOMATOES", "Vegetables", 1.00,
+  "cab", "Cabbage", "VEGECAPPAGES", "Vegetables", 1.00,
+  "oni", "Onion", "VEGEONION", "Vegetables", 1.00,
+  "cit", "Citrus", "TROF", "Fruits, other", 1.00
+) |> 
+  mutate(gaezname_full = paste0("ycLr_", gaezname))
+# OCER, ORTS, LENT, PLNT missing at least --> should we add oat or rye?
+
+############# Select SPAM crops from the GAEZ raster layers
+# Create a vector of GAEZ crop acronyms that match the SPAM crops
+gaez_acronyms <- 
+  gaez_names %>% 
+  filter(Crop_acronym %in% combined_data_gaez_spam$gaezname) %>% 
+  pull(Crop_acronym) # 24
+
+# Create a pattern to match the crop acronyms in the raster layer names
+pattern_gaez <- paste0("ycLr_", gaez_acronyms, collapse = "|")
+
+# Select the raster layers that match the pattern
+r_GAEZattnyld_for_spamcrops <- 
+  subset(r_attainable_yield, 
+         grep(pattern_gaez, names(r_attainable_yield)))
+
+# Convert values (0 or smaller) to NA
+r_GAEZattnyld_for_spamcrops <- 
+  terra::ifel(r_GAEZattnyld_for_spamcrops <= 0, NA,
+              r_GAEZattnyld_for_spamcrops) # still gaez names
+
+plot(r_GAEZattnyld_for_spamcrops)
+
+# Change names to SPAM names --> order must remain the same
+ordered_indices <- 
+  match(combined_data_gaez_spam$gaezname_full,
+        names(r_GAEZattnyld_for_spamcrops))
+
+r_GAEZattnyld_for_spamcrops <-
+  r_GAEZattnyld_for_spamcrops[[ordered_indices]]
+
+names(r_GAEZattnyld_for_spamcrops) <- combined_data_gaez_spam$spamname
+
+
+
+
+
+# ---------------------------------------------------- convert DM to fresh yields
+# r_GAEZattnyld_for_spamcrops_fresh_whea <-
+#   subset(r_GAEZattnyld_for_spamcrops, "WHEA") /
+#   (combined_data_gaez_spam |>
+#      filter(spamname == "WHEA") |>
+#      pull(conversion_factor) )
+
+# or with GAEZ names
+# r_GAEZattnyld_for_spamcrops_fresh_whea <-
+#   subset(r_GAEZattnyld_for_spamcrops, "ycLr_whe") /
+#   (combined_data_gaez_spam |>
+#      filter(gaezname_full == "ycLr_whe") |>
+#      pull(conversion_factor) )
+
+
+# create function for this
+f_DM_to_fresh <-
+  function(select_spamname) {
+    
+    r_GAEZattnyld_for_spamcrops_fresh <-
+      
+    (subset(r_GAEZattnyld_for_spamcrops, 
+            select_spamname)) /
+      
+      (combined_data_gaez_spam |> 
+     filter(spamname == select_spamname) |> 
+     pull(conversion_factor) )
+    
+    return(r_GAEZattnyld_for_spamcrops_fresh)
+  }
+
+# run function for each unique spamnames
+r_GAEZattnyld_for_spamcrops_fresh <-
+  purrr::map(unique(combined_data_gaez_spam$spamname),
+             f_DM_to_fresh) |>  # creates a list
+  rast() # creates a rast out of list --> 24 lyr
+  
+
+
+
+
+
+# ------------------------------------------------------------------------------- EDIT: all of these could be plotted in facet in supplementary --> only when converted to fresh matter
+plot(r_GAEZattnyld_for_spamcrops_fresh)
+
+
+# -------------------------------------------------------- mask to relevant area
+r_GAEZattnyld_for_spamcrops_fresh_relevant_areas <-
+  mask(r_GAEZattnyld_for_spamcrops_fresh,
+# ORIGINAL: gl_areas_with_no_current_cl_with_SIgte1)
+       gl_areas_gaez_R_SIgte1)  # RAINFED EDIT
+
+plot(r_GAEZattnyld_for_spamcrops_fresh_relevant_areas) # fresh
+
+
+```
+
+
+
+
+
+# Create new fbs_crop_wide with additional GAEZ crops
+
+This is much similar to the previous code where SPAM yields were converted to protein.
+However, now we have additional crops.
+
+```{r}
+foodBalanceSheets_semiraw <-
+  here("Data", "Input", "faostat", "foodBalanceSheets_E_All_Data_NOFLAG.csv") %>%
+  read.csv() %>%
+  dplyr::select(-Element.Code,-Unit , -c(Y2010:Y2019), -c(Y2021)) #
+names(foodBalanceSheets_semiraw)
+
+# ---------------------------------------------------------- crops
+my_itemlist_fao <- c(  # in mapspam webpage order
+  "Wheat and products", "Rice and products","Maize and products",
+  "Barley and products", "Millet and products", "Sorghum and products",
+  "Cereals, Other", "Potatoes and products", "Sweet potatoes",
+  "Yams", "Cassava and products", "Roots, Other",  
+  "Beans", "Peas", "Pulses, Other and products",
+  "Soyabeans","Groundnuts", "Coconuts - Incl Copra",
+  "Bananas", "Plantains", "Fruits, other", "Vegetables" # categories for SPAM names
+)
+
+my_elementlist_fao <- c(
+  "Production","Food supply quantity (kg/capita/yr)",
+  "Food supply (kcal/capita/day)", "Protein supply quantity (g/capita/day)"
+)
+
+
+## filter
+fbs_crops <- foodBalanceSheets_semiraw  %>% 
+  filter(Item %in% my_itemlist_fao,
+         Element %in% my_elementlist_fao)
+
+
+
+## to wide format. Select only relevant variables
+fbs_crops_wide_gaez <- fbs_crops %>% 
+  pivot_wider(names_from = Element, values_from = Y2020) %>% # 2020 
+  rename(prod_1000mt = "Production",
+         supply.KgCapYr = "Food supply quantity (kg/capita/yr)",
+         supply.KcalCapD = "Food supply (kcal/capita/day)",
+         prot.gCapD = "Protein supply quantity (g/capita/day)") 
+
+
+
+## add column where item names corresponds to mapsmap names
+## see Definitions and standards - Food Balances - for the classes
+## cannot add information for all crops like this -- add MILL, COWP, PIGE, OPUL, LENT, TROF afterwards
+fbs_crops_wide_gaez <- fbs_crops_wide_gaez %>% 
+  mutate(spamname = case_when(
+    Item == "Wheat and products" ~ "WHEA",
+    Item == "Rice and products"  ~ "RICE",
+    Item == "Barley and products" ~ "BARL",
+    Item == "Maize and products" ~ "MAIZ",
+    Item == "Millet and products"  ~ "PMIL", 
+    #    Item == "Millet and products"  ~ "MILL", # does not work as 2x Millet and products
+    Item == "Sorghum and products"  ~ "SORG",
+    Item == "Cereals, Other"   ~ "OCER",
+    Item == "Potatoes and products" ~ "POTA",
+    Item == "Sweet potatoes"  ~ "SWPO",
+    Item == "Yams"  ~ "YAMS",
+    Item == "Cassava and products"   ~ "CASS",    
+    Item == "Roots, Other"  ~ "ORTS",
+    Item == "Beans"  ~ "BEAN",
+    Item == "Pulses, Other and products"  ~ "CHIC", 
+    #    Item == "Pulses, Other and products" ~ "COWP", 
+    #    Item == "Pulses, Other and products" ~ "PIGE",     
+    #    Item == "Pulses, Other and products"  ~ "OPUL", 
+    #    Item == "Pulses, Other and products"  ~ "LENT", 
+    Item == "Soyabeans"  ~ "SOYB",
+    Item == "Groundnuts"   ~ "GROU",
+    Item == "Coconuts - Incl Copra"  ~ "CNUT",
+    Item == "Bananas"  ~ "BANA",  
+    Item == "Plantains"  ~ "PLNT",
+    Item == "Fruits, other"  ~ "TROF",    
+    #    Item == "Fruits, other"  ~ "TEMF",    
+    Item == "Vegetables"  ~ "VEGE"
+  ))
+
+
+# could be done with function but was faster like this..
+additional_rows <- list(
+  fbs_crops_wide_gaez %>% filter(Item == "Millet and products") %>% mutate(spamname = "MILL"),
+  fbs_crops_wide_gaez %>% filter(Item == "Pulses, Other and products") %>% mutate(spamname = "COWP"),
+  fbs_crops_wide_gaez %>% filter(Item == "Pulses, Other and products") %>% mutate(spamname = "PIGE"),
+  fbs_crops_wide_gaez %>% filter(Item == "Pulses, Other and products") %>% mutate(spamname = "OPUL"),
+  fbs_crops_wide_gaez %>% filter(Item == "Pulses, Other and products") %>% mutate(spamname = "LENT"),
+  fbs_crops_wide_gaez %>% filter(Item == "Fruits, other") %>% mutate(spamname = "TEMF"),
+  
+  # !!
+  # These rows added only when combining GAEZ attainable yields 
+  fbs_crops_wide_gaez %>% filter(Item == "Rice and products") %>% mutate(spamname = "DRYLANDRICE"),
+  fbs_crops_wide_gaez %>% filter(Item == "Rice and products") %>% mutate(spamname = "WETLANDRICE"),
+  fbs_crops_wide_gaez %>% filter(Item == "Vegetables") %>% mutate(spamname = "VEGETOMATOES"),
+  fbs_crops_wide_gaez %>% filter(Item == "Vegetables") %>% mutate(spamname = "VEGECAPPAGES"),
+  fbs_crops_wide_gaez %>% filter(Item == "Vegetables") %>% mutate(spamname = "VEGEONION"))
+
+fbs_crops_wide_gaez <- fbs_crops_wide_gaez %>% 
+  bind_rows(additional_rows)
+
+
+
+
+
+
+
+
+
+# ------------------------- Calculate fraction of protein and kcal in a product (conversion factor) 
+## protein and kcal
+fbs_crops_wide_gaez <- fbs_crops_wide_gaez %>% 
+  mutate(protein_fraction = (prot.gCapD * 365 / 1000) / supply.KgCapYr,
+         kcalPerKg = (supply.KcalCapD * 365)/ supply.KgCapYr)  %>% 
+  
+  ## remove cases where supply = 0 (cases that yield NA values)  
+  ## # also converts NaN to NA
+  mutate_all(function(x) ifelse(is.nan(x) | is.infinite(x), NA, x)) 
+
+
+
+
+# ---------------------------------------------------------- Fill empty rows
+# Create a function that fills empty values of cols protein_fraction and kcalPerKg
+f_fill_missing_nutritient_values_crops <- function(cropname_mapspam) {
+  
+  ## pull protein fraction for spesific crop
+  protein_fraction_spamcrop <- fbs_crops_wide_gaez %>% 
+    filter(spamname == cropname_mapspam, Area == "World") %>%
+    pull(protein_fraction)
+  
+  
+  ## pull KcalPerKg for spesific crop
+  KcalPerKg_spamcrop <- fbs_crops_wide_gaez %>% 
+    filter(spamname == cropname_mapspam, Area == "World") %>%
+    pull(kcalPerKg)
+  
+  
+  ## fill empty protein fraction and kcalPerKg with global averages
+  fbs_crops_wide_gaez_filled <- fbs_crops_wide_gaez %>% 
+    filter(spamname == cropname_mapspam) %>%
+    ## fill protein_fraction column
+    mutate(protein_fraction = 
+             ifelse(is.na(protein_fraction) | protein_fraction == 0 , # if protein fraction = NA or 0,
+                    protein_fraction_spamcrop, # fill with the global average value
+                    protein_fraction)) %>% # otherwise let it just be
+    
+    ## fill KcalPerKg column
+    mutate(kcalPerKg = 
+             ifelse(is.na(kcalPerKg) | kcalPerKg == 0 , 
+                    KcalPerKg_spamcrop,
+                    kcalPerKg)) 
+  
+  return(fbs_crops_wide_gaez_filled)
+}
+
+
+
+test1 <- f_fill_missing_nutritient_values_crops("SOYB") # returns a df
+
+# Lapply this for all the crops --> returns a list
+fbs_crops_wide_gaez_filled_list <- 
+  lapply(fbs_crops_wide_gaez$spamname |> unique(),
+         f_fill_missing_nutritient_values_crops) 
+
+
+
+
+# next we use bind_rows to make this reasonable looking dataframe
+fbs_crops_wide_gaez_filled <- bind_rows(fbs_crops_wide_gaez_filled_list)
+
+
+
+```
+
+
+
+# Convert yields to protein
+
+```{r}
+#------------------------------------------------------- crop protein production
+  ## create a function to convert crop production to protein
+f_crop_protein_production_kg_ha_GAEZ <- function(cropname_mapspam) {
+  
+  ## get protein fraction for spesific crop species
+  faoid_and_prot_frac <-
+    fbs_crops_wide_gaez_filled %>%
+    filter(spamname == cropname_mapspam) %>%
+    dplyr::select(Area.Code, protein_fraction)
+  
+  ## reclassification matrix
+  rcl_mat_countries_to_prot_frac <-
+    matrix(c(
+      faoid_and_prot_frac$Area.Code,
+      faoid_and_prot_frac$protein_fraction),
+      ncol = 2)
+  
+  ## classify. Creates a raster that shows protein fraction for each country
+  
+    # first define values for others
+  fbs_avg_proteinfract_of_a_crop <-
+  fbs_crops_wide_gaez_filled %>%
+  filter(spamname == cropname_mapspam, Area == "World") %>%
+  pull(protein_fraction)
+  
+  r_fraction_prot  <- 
+    cntry_raster %>% #  south sudan?
+    classify(rcl_mat_countries_to_prot_frac, 
+             others = fbs_avg_proteinfract_of_a_crop)
+  
+  
+  # production raster  ----------- gaez data here!!
+  r_production_crop <- 
+    subset(r_GAEZattnyld_for_spamcrops_fresh_relevant_areas,
+           cropname_mapspam) 
+           
+  
+  
+  ## protein production raster
+  r_prot <-
+    r_production_crop * r_fraction_prot
+  names(r_prot) <- paste0(cropname_mapspam, "_prot")
+  
+  return(r_prot)
+}
+
+( gaez_MAIZ_prot <- f_crop_protein_production_kg_ha_GAEZ("MAIZ") )
+( gaez_DRYLANDRICEprot <- f_crop_protein_production_kg_ha_GAEZ("DRYLANDRICE") )
+
+
+
+# Use map() to apply this function to all the crops
+r_attainable_Prot_yield_spamcrops_relevant_areas_kg_ha <-
+  map(combined_data_gaez_spam$spamname, # väärä nimi
+      f_crop_protein_production_kg_ha_GAEZ) |> 
+  rast()
+
+
+# Combine DRYLANDRICE_prot"  "WETLANDRICE_prot" "VEGETOMATOES_prot" "VEGECAPPAGES_prot" "VEGEONION_prot
+r_VEGE_prot <-
+  c(r_attainable_Prot_yield_spamcrops_relevant_areas_kg_ha$VEGETOMATOES_prot,
+    r_attainable_Prot_yield_spamcrops_relevant_areas_kg_ha$VEGECAPPAGES_prot,
+    r_attainable_Prot_yield_spamcrops_relevant_areas_kg_ha$VEGEONION_prot) |> 
+  sum(na.rm=T)
+names(r_VEGE_prot) <- "VEGE_prot"
+
+
+r_RICE_prot <-
+  c(r_attainable_Prot_yield_spamcrops_relevant_areas_kg_ha$DRYLANDRICE_prot,
+    r_attainable_Prot_yield_spamcrops_relevant_areas_kg_ha$WETLANDRICE_prot) |> 
+  sum(na.rm=T)
+names(r_RICE_prot) <- "RICE_prot"
+
+
+
+
+r_attainable_Prot_yield_spamcrops_relevant_areas_kg_ha <- 
+  c(r_attainable_Prot_yield_spamcrops_relevant_areas_kg_ha, r_VEGE_prot, r_RICE_prot) |> 
+  
+  # remove some layers
+  subset(c("DRYLANDRICE_prot", "WETLANDRICE_prot", "VEGETOMATOES_prot", "VEGECAPPAGES_prot", "VEGEONION_prot"), negate = T)
+
+
+
+
+r_attainable_Prot_yield_spamcrops_relevant_areas_kg_ha |> plot() # check the areas, e.g. South Sudan
+
+
+## just a test
+# test_gaez_prot_yields <-
+#   sum(r_attainable_Prot_yield_spamcrops_relevant_areas_kg_ha, na.rm=T)
+# plot(test_gaez_prot_yields)
+# 
+# test_gaez_prot_yields_south_sudan <-
+#   crop_and_mask(test_gaez_prot_yields,
+#        (adm_10m %>% filter(ADMIN == "South Sudan") %>% dplyr::select(ADMIN) |> 
+#   as("Spatial") |>   vect()))
+# 
+# plot(test_gaez_prot_yields_south_sudan, main ="Potential GAEZ yields for Sudan - no cropmix") 
+```
+
+# SPAM crop mix --> takes few hours to run
+
+crop mix is built from the RAINFED (_R) physical areas
+(r_physical_areas_R_ha_perpix / r_physical_areas_crops_sum_R_ha_perpix, made in R_6_0).
+Output files and folders carry the suffix _Rnew
+Cells with no _R area get NA shares and are filled from admin1 and admin0 by the code below.
+
+This section determines the proportion of different SPAM crops grown in various regions.  This information is then used to estimate protein production from crops in areas outside current cropland (CL) areas. The underlying assumption is that crop distribution in these potential areas would mirror existing patterns.
+
+
+```{r}
+r_physical_areas_R_ha_perpix <-
+  here("Data", "Intermediate_input","r_physical_areas_R_ha_perpix_Rnew.tif") |>  #automatically uses newest spam data (v2.2)
+  rast() # 27 different crops
+# ---- RAINFED EDIT START ----
+r_physical_areas_crops_sum_R_ha_perpix <-
+  rast(here("Data", "Intermediate_input", "r_physical_areas_crops_sum_R_ha_perpix_Rnew.tif"))
+# ---- RAINFED EDIT END ----
+
+# fraction of dif crop species in 5arcmin cell
+r_fraction_cl_by_species <-
+  r_physical_areas_R_ha_perpix / # e.g. 50 ha WHEA per cell
+  r_physical_areas_crops_sum_R_ha_perpix # e.g. total of 2000ha of all crops in this cell
+
+
+# This gives the proportion of the area occupied by each crop relative to the total crop area in the cell.
+# For example: wheat area / total crop area (both measured in hectares)
+
+# Inspect wheat (WHEA) fraction data
+r_fraction_cl_by_species
+summary(r_fraction_cl_by_species$WHEA)
+plot(r_fraction_cl_by_species$WHEA)
+#sum(r_fraction_cl_by_species, na.rm=T) |> summary() # min and max = 1
+
+
+
+# -----------------------------------------  Load GADM ADMIN 0, ADMIN 1, ADMIN 2
+gadm_path <- 
+  here("Data", "Input", "polygons","gadm_410-levels.gpkg")
+( layers <- st_layers(gadm_path) )
+
+gadm_admin0 <- st_read(gadm_path, layer = "ADM_0") 
+gadm_admin1 <- st_read(gadm_path, layer = "ADM_1")
+gadm_admin2 <- st_read(gadm_path, layer = "ADM_2")
+
+dim(gadm_admin1) # 3662 12
+dim(gadm_admin2) # 47217 14
+
+gadm_admin0 <- gadm_admin0 |>
+  mutate(rowNbr = row_number()) 
+
+gadm_admin1 <- gadm_admin1 |> 
+  mutate(rowNbr = row_number()) |>
+  dplyr::select(rowNbr, COUNTRY, GID_1, NAME_1, geom)
+
+gadm_admin2 <- gadm_admin2 |>
+  mutate(rowNbr = row_number()) |>
+  dplyr::select(rowNbr, COUNTRY, GID_1, NAME_1, GID_2, NAME_2, geom)
+
+
+# ---------------------------------------------------------------- extract crop mix
+# ADMIN 0
+df_crop_mix_adm0 <- 
+  extract(r_fraction_cl_by_species, gadm_admin0, fun = mean, na.rm= T) 
+# Convert NaN values in cols WHEA:VEGE to NA
+df_crop_mix_adm0 <- df_crop_mix_adm0 |> 
+  mutate(across(WHEA:VEGE, ~replace(., is.nan(.), NA)))
+
+# convert NA to 0 (this we only do for admin0
+df_crop_mix_adm0 <- df_crop_mix_adm0 |>
+  mutate(across(WHEA:VEGE, ~replace(., is.na(.), 0)))
+
+# Combine with admin1 geometries
+df_crop_mix_adm0 <- 
+  left_join(gadm_admin0, df_crop_mix_adm0, by = c("rowNbr" = "ID"))
+
+
+
+# ADMIN 1
+df_crop_mix_adm1 <- 
+  extract(r_fraction_cl_by_species, gadm_admin1, fun = mean, na.rm= T) # 10 sec
+
+df_crop_mix_adm1 <- df_crop_mix_adm1 %>%
+  mutate(across(WHEA:VEGE, ~replace(., is.nan(.), NA)))
+
+df_crop_mix_adm1 <- 
+  left_join(gadm_admin1, df_crop_mix_adm1, by = c("rowNbr" = "ID"))
+
+
+
+# ADMIN 2
+df_crop_mix_adm2 <-
+  extract(r_fraction_cl_by_species, gadm_admin2, fun = mean, na.rm= T)
+
+df_crop_mix_adm2 <- df_crop_mix_adm2 %>%
+  mutate(across(WHEA:VEGE, ~replace(., is.nan(.), NA)))
+
+df_crop_mix_adm2 <- 
+  left_join(gadm_admin2, df_crop_mix_adm2, by = c("rowNbr" = "ID"))
+
+
+# ----------------------------------------------------------- rasterize crop mix
+# Create the directory for intermediate inputs if it doesn't exist
+# this is because running this takes a lot of time
+output_dir <- here("Data", "Intermediate_input", "delete_these_intermed_inputs_Rnew")
+if (!dir.exists(output_dir)) {
+  dir.create(output_dir, recursive = TRUE)
+}
+
+
+# Function for rasterizing crop mix and saving to disk
+f_rasterize_crop_mix_1arcmin <- function(my_admin_df, cropspecies) {
+  
+  r_crop_share_of_agland <- rasterize(my_admin_df, template_rast_1arcmin, 
+                                      field = cropspecies)
+  names(r_crop_share_of_agland) <- paste0("share_", cropspecies)
+  
+  # Save raster to disk
+  output_path <- here(output_dir, paste0("share_", cropspecies, ".tif"))
+  writeRaster(r_crop_share_of_agland, filename = output_path, overwrite = TRUE)
+  
+  return(r_crop_share_of_agland)
+}
+
+#test <- f_rasterize_crop_mix_1arcmin(df_crop_mix_adm1, "WHEA") # 1min
+# get a file we just did
+#rast(here(output_dir, "share_WHEA.tif")) |> plot()
+
+
+
+
+### ADMIN 0
+r_crop_share_of_agland_adm0_1arcmin <- 
+  lapply(names(r_physical_areas_R_ha_perpix), function(cropspecies) {
+    f_rasterize_crop_mix_1arcmin(my_admin_df = df_crop_mix_adm0, cropspecies)
+  }) |> 
+  rast() # 
+
+# Save the raster to Intermediate_inputs
+writeRaster(r_crop_share_of_agland_adm0_1arcmin, 
+            filename = here("Data", "Intermediate_input",
+                            "r_crop_share_of_agland_adm0_1arcmin_Rnew.tif"),
+            overwrite = TRUE)
+
+
+### ADMIN 1
+# Run function for all crops and for dataframe df_crop_mix_adm1
+r_crop_share_of_agland_adm1_1arcmin <- 
+  lapply(names(r_physical_areas_R_ha_perpix), function(cropspecies) {
+    f_rasterize_crop_mix_1arcmin(my_admin_df = df_crop_mix_adm1, cropspecies)
+  }) |> 
+  rast() # 30min
+
+
+writeRaster(r_crop_share_of_agland_adm1_1arcmin, 
+            filename = here("Data", "Intermediate_input",
+                            "r_crop_share_of_agland_adm1_1arcmin_Rnew.tif"),
+            overwrite = TRUE)
+
+#temp comment: ------------------------------------------------
+gadm_path <- 
+  here("Data", "Input", "polygons", "gadm_410-levels.gpkg")
+
+gadm_admin2 <- st_read(gadm_path, layer = "ADM_2")
+
+gadm_admin2 <- gadm_admin2 |>
+  mutate(rowNbr = row_number()) |>
+  dplyr::select(rowNbr, COUNTRY, GID_1, NAME_1, GID_2, NAME_2, geom)
+df_crop_mix_adm2 <-
+  terra::extract(r_fraction_cl_by_species, gadm_admin2, fun = mean, na.rm = TRUE)
+
+df_crop_mix_adm2 <- df_crop_mix_adm2 |>
+  mutate(across(WHEA:VEGE, ~replace(., is.nan(.), NA)))
+
+df_crop_mix_adm2 <-
+  left_join(gadm_admin2, df_crop_mix_adm2, by = c("rowNbr" = "ID"))
+
+#save the df_crop_mix_adm2 to intermediate inputs 
+saveRDS(
+  df_crop_mix_adm2,
+  here("Data", "Intermediate_input", "df_crop_mix_adm2_Rnew.rds")
+)
+
+
+
+r_physical_areas_R_ha_perpix <-
+  here("Data", "Intermediate_input","r_physical_areas_R_ha_perpix_Rnew.tif") |>  #automatically uses newest spam data (v2.2)
+  rast() # 27 different crops
+# ---- RAINFED EDIT START ----
+r_physical_areas_crops_sum_R_ha_perpix <-
+  rast(here("Data", "Intermediate_input", "r_physical_areas_crops_sum_R_ha_perpix_Rnew.tif"))
+# ---- RAINFED EDIT END ----
+
+# fraction of dif crop species in 5arcmin cell
+r_fraction_cl_by_species <-
+  r_physical_areas_R_ha_perpix / # e.g. 50 ha WHEA per cell
+  r_physical_areas_crops_sum_R_ha_perpix # e.g. total of 2000ha of all crops in this cell
+
+
+#read back
+df_crop_mix_adm2 <-
+  readRDS(here("Data", "Intermediate_input", "df_crop_mix_adm2_Rnew.rds"))
+
+
+df_crop_mix_adm2_v <- vect(df_crop_mix_adm2)
+
+output_dir <- here("Data", "Intermediate_input", "adm2_crop_share_1arcmin_layers_Rnew")
+dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
+
+adm2_layer_files <- lapply(names(r_physical_areas_R_ha_perpix), function(cropspecies) {
+  
+  output_path <- file.path(output_dir, paste0("share_", cropspecies, ".tif"))
+  
+  if (!file.exists(output_path)) {
+    message("Rasterizing ", cropspecies)
+    
+    terra::rasterize(
+      df_crop_mix_adm2_v,
+      template_rast_1arcmin,
+      field = cropspecies,
+      filename = output_path,
+      overwrite = TRUE,
+      wopt = list(datatype = "FLT4S", gdal = c("COMPRESS=LZW", "BIGTIFF=YES"))
+    )
+    
+    gc()
+  }
+  
+  output_path
+}) |> unlist()
+
+r_crop_share_of_agland_adm2_1arcmin <- rast(adm2_layer_files)
+
+names(r_crop_share_of_agland_adm2_1arcmin) <-
+  paste0("share_", names(r_physical_areas_R_ha_perpix))
+
+gc()
+#-------------------------------------------------------------------------------------------------------
+
+### ADMIN 2
+# r_crop_share_of_agland_adm2_1arcmin <-
+#   lapply(names(r_physical_areas_R_ha_perpix), function(cropspecies) {
+#     f_rasterize_crop_mix_1arcmin(my_admin_df = df_crop_mix_adm2, cropspecies)
+#   }) |> 
+#   rast() # less than 1hour
+
+writeRaster(r_crop_share_of_agland_adm2_1arcmin, 
+            filename = here("Data", "Intermediate_input",
+                            "r_crop_share_of_agland_adm2_1arcmin_Rnew.tif"),
+            overwrite = TRUE)
+
+plot(r_crop_share_of_agland_adm2_1arcmin)
+# Optionally, clean up intermediate files or the entire directory
+#unlink(output_dir, recursive = TRUE)
+
+
+######### get the rasters we created
+r_crop_share_of_agland_adm0_1arcmin  <-
+  here("Data", "Intermediate_input",
+       "r_crop_share_of_agland_adm0_1arcmin_Rnew.tif") |> 
+  rast()
+
+r_crop_share_of_agland_adm1_1arcmin <-
+  here("Data", "Intermediate_input",
+       "r_crop_share_of_agland_adm1_1arcmin_Rnew.tif") |> 
+  rast()
+
+r_crop_share_of_agland_adm2_1arcmin <-
+  here("Data", "Intermediate_input",
+       "r_crop_share_of_agland_adm2_1arcmin_Rnew.tif") |> 
+  rast()
+plot(r_crop_share_of_agland_adm2_1arcmin)
+
+# total share should be 1 (sum of 27 layers = 1)
+# Function to check and limit the sum of shares to 1
+limit_to_one <- function(r) {
+  total <- app(r, sum, na.rm = TRUE)
+  r_corrected <- ifel(total > 1, r / total, r)
+  return(r_corrected)
+}
+
+
+r_crop_share_of_agland_adm0_1arcmin <-
+  limit_to_one(r_crop_share_of_agland_adm0_1arcmin)
+
+r_crop_share_of_agland_adm1_1arcmin <-
+  limit_to_one(r_crop_share_of_agland_adm1_1arcmin)
+
+r_crop_share_of_agland_adm2_1arcmin <-
+  limit_to_one(r_crop_share_of_agland_adm2_1arcmin)
+ # 1 h
+#plot(r_crop_share_of_agland_adm2_1arcmin)
+# sum(r_crop_share_of_agland_adm2_1arcmin, na.rm=T) # saa vain arvoja 1
+# summa on pienempi vai silloin jos polygoni saa NA arvoja (ne kts myöh)
+
+
+# ----------------------------------------------------------------- to 5arcmin
+# use modal as aggregation function
+r_crop_share_of_agland_adm0_5arcmin <- 
+  aggregate(r_crop_share_of_agland_adm0_1arcmin, fact=5, fun = "modal", na.rm = T,
+            filename = here("Data", "Intermediate_input",
+                            "r_crop_share_of_agland_adm0_5arcmin_Rnew.tif"),
+            overwrite = T)
+
+
+r_crop_share_of_agland_adm1_5arcmin <- 
+  aggregate(r_crop_share_of_agland_adm1_1arcmin, fact=5, fun = "modal", na.rm = T,
+            filename = here("Data", "Intermediate_input",
+                            "r_crop_share_of_agland_adm1_5arcmin_Rnew.tif"),
+            overwrite = T)
+
+r_crop_share_of_agland_adm2_5arcmin <-
+  aggregate(r_crop_share_of_agland_adm2_1arcmin, fact=5, fun = "modal", na.rm = T,
+            filename = here("Data", "Intermediate_input",
+                            "r_crop_share_of_agland_adm2_5arcmin_Rnew.tif"),
+            overwrite = T)
+#sum(r_crop_share_of_agland_adm2_5arcmin, na.rm=T) |> summary()- # fev vals > 1
+
+
+plot(r_crop_share_of_agland_adm0_5arcmin$share_WHEA)
+plot(r_crop_share_of_agland_adm1_5arcmin$share_WHEA)
+plot(r_crop_share_of_agland_adm2_5arcmin$share_WHEA)
+
+
+
+# ------------------------------------- fill NA values (when NA in all of the layers) of adm2 with adm1 values, then, if still NA values, fill those from ADMIN 0 data
+
+# Check in which cells IN ALL LAYERS  have NA values
+r_crop_share_of_agland_adm2_allNA <-
+  allNA(r_crop_share_of_agland_adm2_5arcmin)
+
+plot(r_crop_share_of_agland_adm2_allNA, main = "no cl in these cells") # 1lyr -- for these NA cells we try to get values from adm1
+
+
+
+# Apply the cover function to fill NA values in admin2 raster with values from admin1 raster for each crop layer --> only when all layers have NA values
+
+fill_na_with_admin1 <- function(crop) {
+  admin1_layer <- r_crop_share_of_agland_adm1_5arcmin[[crop]]
+  admin2_layer <- r_crop_share_of_agland_adm2_5arcmin[[crop]]
+  mask_layer <- mask(admin2_layer, 
+                     r_crop_share_of_agland_adm2_allNA)
+  filled_layer <- cover(mask_layer, admin1_layer)
+  names(filled_layer) <- crop
+  return(filled_layer)
+}
+
+# Use function for all layers
+r_crop_share_of_agland_adm2_filled_from_adm1 <-
+  lapply(names(r_crop_share_of_agland_adm1_5arcmin),
+         fill_na_with_admin1) |> 
+  rast() # 4min
+
+
+
+
+# .. if still NA values, fill from ADMIN 0
+r_crop_share_of_agland_adm2_filled_from_adm1_allNA <-
+  allNA(r_crop_share_of_agland_adm2_filled_from_adm1)
+
+
+fill_na_with_admin0 <- function(crop) {
+  admin0_layer <- r_crop_share_of_agland_adm0_5arcmin[[crop]]
+  admin2_layer_filled <- r_crop_share_of_agland_adm2_filled_from_adm1[[crop]] 
+  mask_layer <- mask(admin2_layer_filled, 
+                     r_crop_share_of_agland_adm2_filled_from_adm1_allNA)
+  filled_layer <- cover(mask_layer, admin0_layer)
+  names(filled_layer) <- crop
+  return(filled_layer)
+}
+
+
+# Use function for all layers
+r_crop_share_of_agland <-
+  lapply(names(r_crop_share_of_agland_adm0_5arcmin), 
+         fill_na_with_admin0) |> 
+  rast()
+
+# use limit to one function again to ensure the total cl fraction is max 1
+r_crop_share_of_agland <- limit_to_one(r_crop_share_of_agland)
+
+writeRaster(r_crop_share_of_agland, 
+            here("Data", "Intermediate_input",
+                 "r_SPAMcrops_share_of_agland_adm2_filled_5arcmin_Rnew.tif"), overwrite = T)
+
+# ---------------------------------------------- tests
+plot(r_crop_share_of_agland_adm2_5arcmin$share_WHEA)
+plot(r_crop_share_of_agland_adm2_filled_from_adm1$share_WHEA)
+plot(r_crop_share_of_agland$share_WHEA)
+
+sum(r_crop_share_of_agland, na.rm=T) |> summary()
+sum(r_crop_share_of_agland, na.rm=T) |> plot()
+
+r_crop_share_of_agland_south_sudan <-
+  crop_and_mask(r_crop_share_of_agland,
+       (adm_10m %>% filter(ADMIN == "South Sudan") %>% dplyr::select(ADMIN) |>
+  as("Spatial") |>   vect()))
+plot(r_crop_share_of_agland_south_sudan)
+
+
+
+############### get the file
+r_crop_share_of_agland <- 
+  here("Data", "Intermediate_input",
+       "r_SPAMcrops_share_of_agland_adm2_filled_5arcmin_Rnew.tif") |> 
+  rast()
+names(r_crop_share_of_agland)
+
+plot(r_crop_share_of_agland$share_RICE)
+
+
+r_crop_share_of_agland <- 
+  rast(here("Data", "Intermediate_input",
+            "r_SPAMcrops_share_of_agland_adm2_filled_5arcmin_Rnew.tif"))
+
+share_sum <- app(r_crop_share_of_agland, sum, na.rm = TRUE)
+
+summary(share_sum)
+global(share_sum, "mean", na.rm = TRUE)
+global(share_sum, "range", na.rm = TRUE)
+
+plot(share_sum, main = "Sum of all crop shares")
+
+
+
+# ORIGINAL: share_sum_relevant <- mask(share_sum, gl_areas_with_no_current_cl_with_SIgte1)
+share_sum_relevant <- mask(share_sum, gl_areas_gaez_R_SIgte1)
+
+summary(share_sum_relevant)
+global(share_sum_relevant, "mean", na.rm = TRUE)
+global(share_sum_relevant, "range", na.rm = TRUE)
+
+plot(share_sum_relevant, main = "Sum of crop shares in relevant GAEZ area")
+
+```
+
+new block added by reeti:
+cropmix raster for ghg calculations ()
+
+```{r}
+# Rainfed (_R) version of r_SPAMcrops_ha_gl_noconstraints_5arcmin.tif
+#   crop ha on grazing land = crop share (now from _R areas) x grazing land ha per cell
+
+template_rast_5arcmin <- rast(nrows = 2160, ncols = 4320, crs = "EPSG:4326")
+# crop mix from the _R run (made on roihu)
+r_crop_share_of_agland <-
+  rast(here("Data", "Intermediate_input",
+            "r_SPAMcrops_share_of_agland_adm2_filled_5arcmin_Rnew.tif"))
+
+# grazing land fraction, same processing as get_intermediate_data.R
+r_fraction_gl <-
+  here("Data", "Input", "HYDE", "HYDE3.3", "output",
+       "r_fraction_hyde_grazing_lands_masked_to_MODIS_IGBP_areas_0toNA.tif") |>
+  rast()
+r_fraction_gl[r_fraction_gl > 1] <- 1
+r_fraction_gl_0toNA <- classify(r_fraction_gl, cbind(0, NA))
+
+stopifnot(compareGeom(r_crop_share_of_agland, r_fraction_gl_0toNA, stopOnError = FALSE),
+          nlyr(r_crop_share_of_agland) == 27)
+
+# grazing land area per pixel in ha, no mask applied
+r_cellsize_ha <- cellSize(template_rast_5arcmin, unit = "ha")
+r_gl_ha_perpix <- r_cellsize_ha * r_fraction_gl_0toNA
+
+# crop ha on all grazing land
+r_crop_ha_gl_noconstraints <- r_crop_share_of_agland * r_gl_ha_perpix
+names(r_crop_ha_gl_noconstraints) <- gsub("share_", "ha_gl_", names(r_crop_share_of_agland))
+
+# global totals
+gl_ha_totals_df <- tibble(
+  crop = names(r_crop_ha_gl_noconstraints),
+  ha_gl_noconstr = as.numeric(global(r_crop_ha_gl_noconstraints, "sum", na.rm = TRUE)[[1]])
+)
+
+cat(sprintf("Total GL area covered: %.1f Mha\n",
+            global(r_gl_ha_perpix, "sum", na.rm = TRUE)[[1]] / 1e6))
+cat(sprintf("Total crop ha (GL, no constraints): %.1f Mha\n",
+            sum(gl_ha_totals_df$ha_gl_noconstr) / 1e6))
+print(gl_ha_totals_df[order(-gl_ha_totals_df$ha_gl_noconstr), ][1:10, ])
+
+writeRaster(
+  r_crop_ha_gl_noconstraints,
+  filename = here("Data", "Intermediate_input",
+                  "r_SPAMcrops_ha_gl_noconstraints_5arcmin_Rnew.tif"),
+  overwrite = TRUE
+)
+write_csv(gl_ha_totals_df,
+          here("Data", "Intermediate_input", "crop_ha_gl_noconstraints_totals_Rnew.csv"))
+
+# check against the old file: total area should match, crop split should differ
+old <- rast(here("Data", "Intermediate_input", "r_SPAMcrops_ha_gl_noconstraints_5arcmin.tif"))
+cat(sprintf("Total Mha: old %.1f | new %.1f\n",
+            sum(global(old, "sum", na.rm = TRUE)[[1]]) / 1e6,
+            sum(gl_ha_totals_df$ha_gl_noconstr) / 1e6))
+
+
+```
+
+
+# Evaluate now crop mix for cells that are outside cl areas
+
+So we mask to relevant regions (areas that are outside current cl areas but inside gl areas)
+
+
+#edited by reeti
+(save digestible versions separatey)
+
+```{r}
+############### get the file
+r_crop_share_of_agland <- 
+  here("Data", "Intermediate_input",
+       "r_SPAMcrops_share_of_agland_adm2_filled_5arcmin_Rnew.tif") |> 
+  rast()
+names(r_crop_share_of_agland)
+
+# First GAEZ attn yields perpix (for certain SPAM crops)
+r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_perpix <-
+  r_attainable_Prot_yield_spamcrops_relevant_areas_kg_ha * # e.g. wheat 3000 kg/ha (gl areas with SI > 1)
+  cellSize(template_rast_5arcmin, unit = "ha") * # cell size
+# ORIGINAL: gl_areas_with_no_current_cl_with_SIgte1 # share of agr land in a cell, e.g. 0.2 (gl areas with SI > 1)
+  gl_areas_gaez_R_SIgte1 # share of agr land in a cell, e.g. 0.2 (gl areas with SI > 1)  # RAINFED EDIT
+
+r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_perpix
+#plot(r_GAEZattnyld_for_spamcrops_relevant_areas_perpix)
+
+
+# Estimate crop yield for each pixel by multiplying the protein yield by the current proportion of that crop.
+r <- r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_perpix
+
+r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_perpix <- sum(
+  c(
+  r$WHEA_prot * r_crop_share_of_agland$share_WHEA,
+  r$RICE_prot * r_crop_share_of_agland$share_RICE,
+  r$BARL_prot * r_crop_share_of_agland$share_BARL,
+  r$MAIZ_prot * r_crop_share_of_agland$share_MAIZ,
+  r$PMIL_prot * r_crop_share_of_agland$share_PMIL,
+  #r$MILL_prot * r_crop_share_of_agland$MILL,
+  r$SORG_prot * r_crop_share_of_agland$share_SORG,
+  # r$OCER_prot * r_crop_share_of_agland$OCER,
+  r$CASS_prot * r_crop_share_of_agland$share_CASS,
+  r$POTA_prot * r_crop_share_of_agland$share_POTA,
+  r$SWPO_prot * r_crop_share_of_agland$share_SWPO,
+  r$YAMS_prot * r_crop_share_of_agland$share_YAMS,
+  #r$ORTS_prot * r_crop_share_of_agland$ORTS,
+  r$BEAN_prot * r_crop_share_of_agland$share_BEAN,
+  r$CHIC_prot * r_crop_share_of_agland$share_CHIC,
+  r$COWP_prot * r_crop_share_of_agland$share_COWP,
+  r$PIGE_prot * r_crop_share_of_agland$share_PIGE,
+  r$OPUL_prot * r_crop_share_of_agland$share_OPUL,
+  # r$LENT_prot * r_crop_share_of_agland$LENT,
+  r$SOYB_prot * r_crop_share_of_agland$share_SOYB,
+  r$GROU_prot * r_crop_share_of_agland$share_GROU,
+  r$CNUT_prot * r_crop_share_of_agland$share_CNUT,
+  r$BANA_prot * r_crop_share_of_agland$share_BANA,
+  #r$PLNT_prot * r_crop_share_of_agland$PLNT,
+  r$TROF_prot * r_crop_share_of_agland$share_TROF,
+  # r$TEMF_prot * r_crop_share_of_agland$TEMF,
+  r$VEGE_prot * r_crop_share_of_agland$share_VEGE),
+  na.rm = TRUE)
+
+r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_perpix
+names(r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_perpix) <-
+  "gaez_prot_outside_cl"
+
+### global sums
+global(r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_perpix, "sum", na.rm = T)/1e9 
+
+
+
+# Convert back to kg per ha
+r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_ha <-
+  r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_perpix /
+# ORIGINAL: (cellSize(template_rast_5arcmin, unit = "ha") * gl_areas_with_no_current_cl_with_SIgte1)
+  (cellSize(template_rast_5arcmin, unit = "ha") * gl_areas_gaez_R_SIgte1)  # RAINFED EDIT
+
+names(r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_ha) <-
+  "gaez_prot_outside_cl"
+
+plot(ifel(r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_ha > 0 ,1,NA))
+
+# save perpix raster
+writeRaster(r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_perpix,
+            filename= here("Data", "Intermediate_input",
+                           "r_gaez_v5_estimate_attn_total_raw_protein_yield_relevant_areas_kg_perpix_Rnew.tif"),
+            overwrite = T)
+
+writeRaster(r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_ha,
+            filename= here("Data", "Intermediate_input",
+                           "r_gaez_v5_estimate_attn_total_raw_protein_yield_relevant_areas_kg_ha_Rnew.tif"),
+            overwrite = T)
+
+
+
+####### get the file
+r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_perpix <-
+  here("Data", "Intermediate_input",
+       "r_gaez_v5_estimate_attn_total_raw_protein_yield_relevant_areas_kg_perpix_Rnew.tif") |> 
+  rast()
+plot(r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_perpix)
+
+r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_ha <-
+  here("Data", "Intermediate_input",
+       "r_gaez_v5_estimate_attn_total_raw_protein_yield_relevant_areas_kg_ha_Rnew.tif") |> 
+  rast()
+plot(r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_ha)
+
+
+## Again crop and mask to south sudan
+test_gaez_prot_in_south_sudan <-
+  crop_and_mask(r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_ha,
+                (adm_10m %>% filter(ADMIN == "South Sudan") %>% dplyr::select(ADMIN) |>
+  as("Spatial") |>   vect()))
+plot(test_gaez_prot_in_south_sudan) # these outside current croplands! and there is potential
+
+```
+
+
+
+
+
+
+```{r}
+#digestible version of the above for the paper:
+
+# save perpix raster
+r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_perpix <- r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_perpix * (plant_digestibility / 100)
+writeRaster(r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_perpix,
+            filename= here("Data", "Intermediate_input",
+                           "r_gaez_v5_estimate_attn_total_protein_yield_relevant_areas_kg_perpix_Rnew.tif"),
+            overwrite = T)
+
+r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_ha <- r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_ha * (plant_digestibility / 100)
+writeRaster(r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_ha,
+            filename= here("Data", "Intermediate_input",
+                           "r_gaez_v5_estimate_attn_total_protein_yield_relevant_areas_kg_ha_Rnew.tif"),
+            overwrite = T)
+
+
+####### get the file
+r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_perpix <-
+  here("Data", "Intermediate_input",
+       "r_gaez_v5_estimate_attn_total_protein_yield_relevant_areas_kg_perpix_Rnew.tif") |> 
+  rast()
+plot(r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_perpix)
+
+r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_ha <-
+  here("Data", "Intermediate_input",
+       "r_gaez_v5_estimate_attn_total_protein_yield_relevant_areas_kg_ha_Rnew.tif") |> 
+  rast()
+plot(r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_ha)
+
+
+## Again crop and mask to south sudan
+test_gaez_prot_in_south_sudan <-
+  crop_and_mask(r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_ha,
+                (adm_10m %>% filter(ADMIN == "South Sudan") %>% dplyr::select(ADMIN) |>
+  as("Spatial") |>   vect()))
+plot(test_gaez_prot_in_south_sudan) # these outside current croplands! and there is potential
+
+
+
+
+global(r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_perpix, "sum", na.rm = T)/1e9 
+```
+
+# RAINFED (_R) edit: helper that builds the "existing + new areas" crop surfaces
+
+New method: existing production stays SPAM _A. The grazing land share of cells that have rainfed (_R) cropland
+gets the rainfed yield; grazing land in cells without _R area (SI >= 1) gets GAEZ x _R crop mix.
+The per-ha surface returned is (baseline + new area production) / (cell ha x cl+gl fraction), so that
+script 11 (yield x cell ha x r_fraction_gl_cl_total_0toNA) gives baseline + new area production.
+
+```{r}
+rn_check <- function(name, cond, detail = "") {
+  cat(sprintf("[%s] %s %s\n", if (isTRUE(cond)) "PASS" else "CHECK FAILED", name, detail))
+  invisible(isTRUE(cond))
+}
+rn_rel_close <- function(a, b, tol = 1e-6) abs(a - b) <= tol * max(abs(a), abs(b), 1e-12)
+rn_gsum <- function(r) global(r, "sum", na.rm = TRUE)[[1]]
+
+f_rainfed_existing_plus_new <- function(base_mt_perpix, old_base_mt_path, R_kg_ha, gaez_perpix, old_ha_path, label) {
+  r_cell_ha <- cellSize(template_rast_5arcmin, unit = "ha")
+  gl_ha <- r_cell_ha * r_fraction_gl_0toNA
+
+  base_kg_perpix  <- classify(1000 * base_mt_perpix, cbind(NA, 0))                       # existing production (SPAM _A)
+  new_R_perpix    <- classify(R_kg_ha * gl_ha, cbind(NA, 0))                             # grazing land in cells with _R area
+  new_gaez_perpix <- classify(gaez_perpix, cbind(NA, 0))                                 # grazing land without _R area
+  new_perpix      <- new_R_perpix + new_gaez_perpix
+
+  total_perpix <- classify(base_kg_perpix + new_perpix, cbind(0, NA))
+  names(total_perpix) <- "crop_protein_kg_perpix"
+  #  (dust guard) ----  
+  min_frac <- 1e-4
+  agri_frac_ok <- ifel(r_fraction_gl_cl_total_0toNA < min_frac, NA, r_fraction_gl_cl_total_0toNA)
+  gl_frac_ok   <- ifel(r_fraction_gl_0toNA < min_frac, NA, r_fraction_gl_0toNA)
+
+  total_ha <- total_perpix / (r_cell_ha * agri_frac_ok)
+  names(total_ha) <- "crop_protein_kg_ha"
+  new_ha <- classify(new_perpix, cbind(0, NA)) / (r_cell_ha * gl_frac_ok)
+  names(new_ha) <- "crop_protein_newarea_kg_ha"
+
+  cat("\n==== rainfed checks: 8.2 (", label, ") ====\n")
+  rn_check("baseline production identical to old run",
+           rn_rel_close(rn_gsum(base_mt_perpix), rn_gsum(rast(old_base_mt_path)), 1e-9))
+  rn_check("no cell gets both a rainfed (_R) and a GAEZ new-area term",
+           global((new_R_perpix > 0) & (new_gaez_perpix > 0), "sum", na.rm = TRUE)[[1]] == 0)
+  has_cl <- !is.na(r_fraction_cl_0toNA)
+  cls <- tibble::tibble(
+    class = c("mixed cell, rainfed _R yield", "mixed cell without _R area, GAEZ x mix", "grazing-only cell, GAEZ x mix"),
+    cells = c(global(new_R_perpix > 0, "sum", na.rm = TRUE)[[1]],
+              global((new_gaez_perpix > 0) & has_cl, "sum", na.rm = TRUE)[[1]],
+              global((new_gaez_perpix > 0) & !has_cl, "sum", na.rm = TRUE)[[1]]),
+    grazing_Mha = c(rn_gsum(ifel(new_R_perpix > 0, gl_ha, 0)),
+                    rn_gsum(ifel((new_gaez_perpix > 0) & has_cl, gl_ha, 0)),
+                    rn_gsum(ifel((new_gaez_perpix > 0) & !has_cl, gl_ha, 0))) / 1e6,
+    new_production_MMT = c(rn_gsum(new_R_perpix), rn_gsum(ifel(has_cl, new_gaez_perpix, 0)),
+                           rn_gsum(ifel(!has_cl, new_gaez_perpix, 0))) / 1e9)
+  print(as.data.frame(cls))
+  v_new <- values(new_ha, na.rm = TRUE)
+  rn_check("new-area yields: no negative or infinite values", all(is.finite(v_new)) && all(v_new >= 0))
+  rn_check("surface is complete: total per pix = per ha x cell ha x cl+gl fraction (global sum, 1e-6)",
+           rn_rel_close(rn_gsum(total_perpix), rn_gsum(total_ha * r_cell_ha * r_fraction_gl_cl_total_0toNA), 1e-6))
+  old_ha <- rast(old_ha_path)
+  inR <- new_R_perpix > 0
+  cat(sprintf("Mixed cells with _R yield: median new-area yield / old (_A) yield = %.3f | share of cells where _R yield > old yield: %.3f\n",
+              median(values(ifel(inR, new_ha / old_ha, NA)), na.rm = TRUE),
+              mean(values(ifel(inR, new_ha > old_ha, NA)), na.rm = TRUE)))
+  cat(sprintf("Cells with cl+gl > 1 (area overlap, converted area = gl fraction as agreed): %d\n",
+              global((r_fraction_gl_NAto0 + r_fraction_cl_NAto0) > 1, "sum", na.rm = TRUE)[[1]]))
+  cat(sprintf("Totals (MMT): baseline %.2f | new area %.2f | baseline + new %.2f | old per-pix file %.2f\n",
+              rn_gsum(base_kg_perpix) / 1e9, rn_gsum(new_perpix) / 1e9, rn_gsum(total_perpix) / 1e9,
+              rn_gsum(rast(sub("_kg_ha", "_kg_perpix", old_ha_path, fixed = TRUE))) / 1e9))
+  list(total_perpix = total_perpix, total_ha = total_ha, new_ha = new_ha, new_perpix = new_perpix)
+}
+```
+
+# GAEZ-based crop protein yields outside current cl production areas but existing yields on existing production areas
+
+#edited by reeti (mmake sure this uses digestible versiosn)
+```{r}
+#new areas
+r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_perpix <-
+  here("Data", "Intermediate_input",
+       "r_gaez_v5_estimate_attn_total_protein_yield_relevant_areas_kg_perpix_Rnew.tif") |> 
+  rast()
+r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_ha <-
+  here("Data", "Intermediate_input",
+       "r_gaez_v5_estimate_attn_total_protein_yield_relevant_areas_kg_ha_Rnew.tif") |> 
+  rast()
+
+#existing areas
+r_prot_allcrops_sum_mt_perpix <- rast(here("Data", "Intermediate_input", "protein_production_27crops_sum_mt_perpix_Rnew.tif"))
+r_prot_allcrops_sum_kg_ha <- rast(here("Data", "Intermediate_input", "protein_production_27crops_sum_kg_ha_Rnew.tif"))
+
+
+
+# crops
+  # perpix
+r_crop_prot_existing_plus_new_areas_kg_perpix <-
+  classify(1000*r_prot_allcrops_sum_mt_perpix, cbind(NA, 0)) +
+  classify(r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_perpix, cbind(NA, 0))
+
+r_crop_prot_existing_plus_new_areas_kg_perpix <-
+  classify(r_crop_prot_existing_plus_new_areas_kg_perpix, cbind(0, NA))
+
+names(r_crop_prot_existing_plus_new_areas_kg_perpix) <-
+  "crop_protein_kg_perpix"
+  
+  # per ha
+r_crop_prot_existing_plus_new_areas_kg_ha <-
+  classify(r_prot_allcrops_sum_kg_ha, cbind(NA,0)) + 
+  classify(r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_ha, cbind(NA,0))
+
+r_crop_prot_existing_plus_new_areas_kg_ha <-
+  classify(r_crop_prot_existing_plus_new_areas_kg_ha, cbind(0,NA))
+
+
+
+
+
+# The code above is the ORIGINAL calculation (SPAM _A yield on existing cl + GAEZ on grazing land without cl).
+# It is overwritten here with the rainfed version (baseline production is the same).
+res_rn <- f_rainfed_existing_plus_new(
+  base_mt_perpix   = r_prot_allcrops_sum_mt_perpix,
+  old_base_mt_path = here("Data", "Intermediate_input", "protein_production_27crops_sum_mt_perpix.tif"),
+  R_kg_ha          = rast(here("Data", "Intermediate_input", "rainfed_protein_production_27crops_sum_R_kg_ha_Rnew.tif")),
+  gaez_perpix      = r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_perpix,
+  old_ha_path      = here("Data", "Intermediate_input", "r_v5_crop_prot_existing_plus_new_areas_kg_ha.tif"),
+  label            = "digestible protein")
+r_crop_prot_existing_plus_new_areas_kg_perpix <- res_rn$total_perpix
+r_crop_prot_existing_plus_new_areas_kg_ha     <- res_rn$total_ha
+writeRaster(res_rn$new_ha,
+            here("Data", "Intermediate_input", "r_v5_crop_prot_newarea_kg_ha_Rnew.tif"), overwrite = T)
+
+# SAVE
+writeRaster(r_crop_prot_existing_plus_new_areas_kg_perpix,
+            filename= here("Data", "Intermediate_input",
+                           "r_v5_crop_prot_existing_plus_new_areas_kg_perpix_Rnew.tif"),
+            overwrite = T)
+
+
+writeRaster(r_crop_prot_existing_plus_new_areas_kg_ha,
+            filename= here("Data", "Intermediate_input",
+                           "r_v5_crop_prot_existing_plus_new_areas_kg_ha_Rnew.tif"),
+            overwrite = T)
+
+
+
+############## get the file
+r_crop_prot_existing_plus_new_areas_kg_perpix <-
+  here("Data", "Intermediate_input",
+       "r_v5_crop_prot_existing_plus_new_areas_kg_perpix_Rnew.tif") |> 
+  rast()
+plot(r_crop_prot_existing_plus_new_areas_kg_perpix)
+
+r_crop_prot_existing_plus_new_areas_kg_ha <-
+  here("Data", "Intermediate_input",
+       "r_v5_crop_prot_existing_plus_new_areas_kg_ha_Rnew.tif") |> 
+  rast()
+plot(r_crop_prot_existing_plus_new_areas_kg_ha)
+
+
+```
+
+
+
+#added by reeti (same as above but for raw protein)
+
+```{r}
+r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_perpix <-
+  here("Data", "Intermediate_input",
+       "r_gaez_v5_estimate_attn_total_raw_protein_yield_relevant_areas_kg_perpix_Rnew.tif") |> 
+  rast()
+r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_ha <-
+  here("Data", "Intermediate_input",
+       "r_gaez_v5_estimate_attn_total_protein_yield_relevant_areas_kg_ha_Rnew.tif") |> 
+  rast()
+
+r_prot_allcrops_sum_mt_perpix <- rast(here("Data", "Intermediate_input", "raw_protein_production_27crops_sum_mt_perpix_Rnew.tif"))
+r_prot_allcrops_sum_kg_ha <- rast(here("Data", "Intermediate_input", "raw_protein_production_27crops_sum_kg_ha_Rnew.tif"))
+
+# crops
+  # perpix
+r_crop_prot_existing_plus_new_areas_kg_perpix <-
+  classify(1000*r_prot_allcrops_sum_mt_perpix, cbind(NA, 0)) +
+  classify(r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_perpix, cbind(NA, 0))
+
+r_crop_prot_existing_plus_new_areas_kg_perpix <-
+  classify(r_crop_prot_existing_plus_new_areas_kg_perpix, cbind(0, NA))
+
+names(r_crop_prot_existing_plus_new_areas_kg_perpix) <-
+  "crop_protein_kg_perpix"
+  
+  # per ha
+r_crop_prot_existing_plus_new_areas_kg_ha <-
+  classify(r_prot_allcrops_sum_kg_ha, cbind(NA,0)) + 
+  classify(r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_ha, cbind(NA,0))
+
+r_crop_prot_existing_plus_new_areas_kg_ha <-
+  classify(r_crop_prot_existing_plus_new_areas_kg_ha, cbind(0,NA))
+
+
+
+
+
+
+# The code above is the ORIGINAL calculation (SPAM _A yield on existing cl + GAEZ on grazing land without cl).
+# It is overwritten here with the rainfed version (baseline production is the same).
+res_rn <- f_rainfed_existing_plus_new(
+  base_mt_perpix   = r_prot_allcrops_sum_mt_perpix,
+  old_base_mt_path = here("Data", "Intermediate_input", "raw_protein_production_27crops_sum_mt_perpix.tif"),
+  R_kg_ha          = rast(here("Data", "Intermediate_input", "rainfed_raw_protein_production_27crops_sum_R_kg_ha_Rnew.tif")),
+  gaez_perpix      = r_gaez_estimate_attn_total_protein_yield_relevant_areas_kg_perpix,
+  old_ha_path      = here("Data", "Intermediate_input", "r_v5_crop_raw_prot_existing_plus_new_areas_kg_ha.tif"),
+  label            = "raw protein")
+r_crop_prot_existing_plus_new_areas_kg_perpix <- res_rn$total_perpix
+r_crop_prot_existing_plus_new_areas_kg_ha     <- res_rn$total_ha
+writeRaster(res_rn$new_ha,
+            here("Data", "Intermediate_input", "r_v5_crop_raw_prot_newarea_kg_ha_Rnew.tif"), overwrite = T)
+
+
+# SAVE
+writeRaster(r_crop_prot_existing_plus_new_areas_kg_perpix,
+            filename= here("Data", "Intermediate_input",
+                           "r_v5_crop_raw_prot_existing_plus_new_areas_kg_perpix_Rnew.tif"),
+            overwrite = T)
+
+
+writeRaster(r_crop_prot_existing_plus_new_areas_kg_ha,
+            filename= here("Data", "Intermediate_input",
+                           "r_v5_crop_raw_prot_existing_plus_new_areas_kg_ha_Rnew.tif"),
+            overwrite = T)
+
+
+
+############## get the file
+r_crop_prot_existing_plus_new_areas_kg_perpix <-
+  here("Data", "Intermediate_input",
+       "r_v5_crop_raw_prot_existing_plus_new_areas_kg_perpix_Rnew.tif") |> 
+  rast()
+plot(r_crop_prot_existing_plus_new_areas_kg_perpix)
+
+r_crop_prot_existing_plus_new_areas_kg_ha <-
+  here("Data", "Intermediate_input",
+       "r_v5_crop_raw_prot_existing_plus_new_areas_kg_ha_Rnew.tif") |> 
+  rast()
+plot(r_crop_prot_existing_plus_new_areas_kg_ha)
+
+```
+

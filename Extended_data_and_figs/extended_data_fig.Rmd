@@ -1,0 +1,922 @@
+# Extended data
+
+Now raster.downsample = FALSE -- set to TRUE for speed
+
+MY: Extended Data Fig. 2. crop CV (c) appended 
+
+#edited by reeti: fix some old syntax and save individualpanels
+
+## Palettes and functions
+
+```{r}
+pal_npp <- scico(n = 5,begin = 0.6, end = 1, palette = "corkO")
+pal_agb <- scico(n = 6, palette = "bamako", direction = -1)
+pal_protein_lajolla <- scico(n = 6, palette = "lajolla", begin = 0.15, end = 1, direction = -1)
+pal_share_nuuk <- scico(n = 7, palette = "nuuk",  direction = -1) 
+pal_share <-  scico(n = 6, palette = "roma", begin = 0.1, end = 0.9, direction = -1) 
+pal_fcr <- scico(n = 6, palette = "tokyo", direction = -1)
+pal_fcr <-c("#C6DBEF", "#6BAED6", "#4292C6", "#2171B5", "#08519C", "#08306B") # maybe more clear
+pal_lur <- scico(n =4, palette = "imola", direction = -1) 
+pal_cv <-  scico(n = 6, palette = "nuuk", direction = -1)
+
+# test
+pal_protein_test <- 
+  c("#66c2a5", "#a6d854", "#fee08b", "#fdae61", "#f46d43", "#d53e4f")
+
+
+
+# function for plotting -- raster downsample = F
+create_index_map <- function(r_index, index_label,index_main_title,
+                             colorpal, breakvals,
+                             breaknames = NULL,
+                             color_midpoint = NULL, tocrs = NA, colorNA = "transparent"){
+  if (!is.na(tocrs)){
+    r_index <- project(r_index, tocrs, mask = TRUE)
+  }
+  index_map <- tm_shape(r_index,
+                        raster.downsample = FALSE) + ###### or 0 instead?
+    tm_raster(palette = colorpal, # try style = "fixed", 
+              breaks = breakvals,
+              labels = breaknames,
+              title = index_label,
+              midpoint = color_midpoint,
+              colorNA = colorNA,
+              legend.is.portrait = FALSE) + # added 9.8.22
+            #  legend.reverse = TRUE) + # deleted 9.8.22
+    tm_layout(main.title = index_main_title,
+              main.title.position = "center",
+              main.title.size = 1,
+              legend.bg.color = "white",
+              legend.outside = "white",
+              legend.title.size = 1,
+              legend.text.size = 1,
+              legend.outside.size = 0.2,
+              legend.outside.position = "bottom", # added 9,8
+              frame = FALSE)+
+    tm_shape(adm10_simple_faoadded_rob) + # was reg_rob_simple
+    tm_borders(col = NA,  lwd = 0.33)  # lwd was 0.33, col was "grey30",
+  
+  return (index_map)
+} 
+
+# MY updated:
+create_index_map2 <- function(r_index, index_label, index_main_title,
+                             colorpal, breakvals,
+                             breaknames = NULL,
+                             color_midpoint = NULL, tocrs = NA, colorNA = "transparent"){
+  if (!is.na(tocrs)){
+    r_index <- project(r_index, tocrs, mask = TRUE)
+  }
+  index_map <- tm_shape(r_index,
+                        raster.downsample = FALSE) +
+    tm_raster(col.scale = tm_scale_intervals(
+                values = colorpal,
+                breaks = breakvals,
+                labels = breaknames),
+              col.legend = tm_legend(
+                title = index_label,
+                orientation = "horizontal")) +
+    tm_layout(main.title = index_main_title,
+              main.title.position = "center",
+              main.title.size = 1,
+              legend.bg.color = "white",
+              legend.outside = "white",
+              legend.title.size = 1,
+              legend.text.size = 1,
+              legend.outside.size = 0.2,
+              legend.outside.position = "bottom",
+              frame = FALSE) +
+    tm_shape(adm10_simple_faoadded_rob) +
+    tm_borders(col = NA, lwd = 0.33)
+  
+  return(index_map)
+}
+
+f_save_pngs_extended_figs <- function(i, fig_folder) {
+  
+  # Create the directory if it doesn't exist
+  if (!dir.exists(here("Extended_data_and_figs", "extended_figs", fig_folder))) {
+    dir.create(here("Extended_data_and_figs", "extended_figs", fig_folder), recursive = TRUE)
+  }
+  
+  # Generate the plot and save it
+  p_fig <- layers[[i]] + tm_layout(legend.show = FALSE)
+  tmap_save(p_fig, 
+            filename = here("Extended_data_and_figs", "extended_figs", fig_folder, paste0('Extfig_', nameLayers[i], '-revised.png')), 
+            width = 110, units = 'mm', dpi = 450)
+}
+
+library(terra)
+library(tidyverse)
+library(scico)
+library(tmap)
+library(here)
+library(collapse)
+```
+
+
+
+
+## Extended Data Fig. 1 
+
+- FCR, SI, gl_fraction, cl_fraction at least
+
+
+```{r}
+# Ext fig 1 - FCR
+(plt_fcrs <- 
+    create_index_map(r_index =  r_fcr, # or mask to the study area?
+                     tocrs = "ESRI:54030",
+                     index_main_title = "Grass-feed based feed conversion ratios (FCR)",
+                     index_label = "[kg AGB / kg protein]",
+                     colorpal = pal_fcr, # try blues here?
+                     breakvals = c(-Inf,100,200, 300,400,500,Inf),
+                     breaknames = c("<100","100-200","200-300","300-400","400-500", ">500"))) 
+
+
+# Ext fig 2 - SI
+SI_5arcmin <- 
+  here("Data", "Input", "Zabel Suitability", "output",
+       "SI_5arcmin_overall_suitability_subset1to17_2010-2039_rcp8p5_rainfed.tif") |> 
+  rast()
+
+SI_5arcmin_0_toNA <- classify(SI_5arcmin, cbind(0, NA)) # because we dont want to plot no-suitable land
+# pal_SI <- scico(n =3, palette = "bam", begin = 0.6)
+# pal_SI <- scico(n =11, palette = "bam")
+# pal_SI <- pal_SI[c(3,7,11)] # this to get light red, light and dark green values
+
+(plt_SI_v3.0 <- create_index_map(r_index = SI_5arcmin_0_toNA, tocrs = "ESRI:54030",
+                     index_main_title = "Overall suitability indices (SI) for food crops 2010-2039 rcp8pv",
+                     index_label = "",
+                     colorpal = pal_agb,
+                     breakvals =  c(1, 33, 75, Inf),
+                     breaknames = c("Marginally suitable (1 < SI < 33 )", 
+                                    "Moderately suitable (33 <= SI <= 75 )", "Highly suitable (SI > 75)")) )
+
+
+
+# Ext fig 2 - fractions
+
+r_fraction_gl_HYDE <-
+  here("Data", "Input", "HYDE", "HYDE3.3", "output",
+       "fraction_of_cell_that_is_hyde_grazingland2020_0toNA.tif") %>%   #### changed
+  rast() # includes corn belt as this is HYDE based gl
+r_fraction_gl_HYDE_0toNA <- 
+  classify(r_fraction_gl_HYDE, cbind(0,NA))
+
+(plt_share_of_HYDE_gl_2020 <- 
+    create_index_map(r_index = r_fraction_gl_HYDE_0toNA*100,
+                     tocrs = "ESRI:54030",
+                     index_main_title = "Share of HYDE 3.3. grazing land in a cell in 2020",
+                     index_label = "",
+                     colorpal = pal_share_nuuk,
+                     breakvals =  c(0,10,20,40,60,80, Inf),
+                     breaknames = c("0-10", "10-20","20-40","40-60","60-80", "80-100")) )
+
+
+(plt_share_of_cl_2020 <- 
+    create_index_map(r_index = r_fraction_cl_0toNA*100,
+                     tocrs = "ESRI:54030",
+                     index_main_title = "Share of cropland (27 SPAM crops) in a cell in 2020",
+                     index_label = "",
+                     colorpal = pal_share_nuuk,
+                     breakvals =  c(0,10,20,40,60,80, Inf),
+                     breaknames = c("0-10", "10-20","20-40","40-60","60-80", "80-100")) )
+
+
+
+(plt_share_of_gl_this_study <- 
+    create_index_map(r_index = r_fraction_gl_HYDE_0toNA*100,
+                     tocrs = "ESRI:54030",
+                     index_main_title = "Share of grazing land in this study",
+                     index_label = "",
+                     colorpal = pal_share_nuuk,
+                     breakvals =  c(0,10,20,40,60,80, Inf),
+                     breaknames = c("0-10", "10-20","20-40","40-60","60-80", "80-100")) )
+
+
+(plt_share_of_agricultural_land_2020 <-
+    create_index_map(r_index = r_fraction_gl_cl_total_0toNA*100,
+                     tocrs = "ESRI:54030",
+                     index_main_title = "Share of agricultural land (gl and cl combined) in a cell in 2020",
+                     index_label = "",
+                     colorpal = pal_share_nuuk,
+                     breakvals =  c(0,10,20,40,60,80, Inf),
+                     breaknames = c("0-10", "10-20","20-40","40-60","60-80", "80-100")) )
+
+
+
+
+
+# # --------------------------------------------------------- combine plots
+# plt_extended_data_fig1 <- tmap_arrange(
+#   plt_fcrs, 
+#   plt_SI_v3.0, 
+#   plt_share_of_HYDE_gl_2020,
+#   plt_share_of_cl_2020,
+#   plt_share_of_gl_this_study, 
+#   plt_share_of_agricultural_land_2020,
+#   ncol = 2)
+
+# plt_extended_data_fig1
+
+# tmap_save(plt_extended_data_fig1, 
+#           filename = here("Extended_data_and_figs", "extended_figs", "Extended_data_fig1.png"))
+
+# tmap_save(plt_extended_data_fig1, 
+#           filename = here("Extended_data_and_figs", "extended_figs", "Extended_data_fig1.pdf"), dpi = 600)
+
+
+
+#save panels separately for illustrator
+
+(plt_fcrs <- 
+    create_index_map(r_index =  r_fcr, # or mask to the study area?
+                     tocrs = "ESRI:54030",
+                     index_main_title = "",
+                     index_label = "[kg AGB / kg protein]",
+                     colorpal = pal_fcr, # try blues here?
+                     breakvals = c(-Inf,100,200, 300,400,500,Inf),
+                     breaknames = c("<100","100-200","200-300","300-400","400-500", ">500"))) 
+
+
+
+(plt_SI_v3.0 <- create_index_map(r_index = SI_5arcmin_0_toNA, tocrs = "ESRI:54030",
+                     index_main_title = "",
+                     index_label = "",
+                     colorpal = pal_agb,
+                     breakvals =  c(1, 33, 75, Inf),
+                     breaknames = c("Marginally suitable (1 < SI < 33 )", 
+                                    "Moderately suitable (33 <= SI <= 75 )", "Highly suitable (SI > 75)")) )
+
+(plt_share_of_HYDE_gl_2020 <- 
+    create_index_map(r_index = r_fraction_gl_HYDE_0toNA*100,
+                     tocrs = "ESRI:54030",
+                     index_main_title = "",
+                     index_label = "",
+                     colorpal = pal_share_nuuk,
+                     breakvals =  c(0,10,20,40,60,80, Inf),
+                     breaknames = c("0-10", "10-20","20-40","40-60","60-80", "80-100")) )
+
+
+(plt_share_of_cl_2020 <- 
+    create_index_map(r_index = r_fraction_cl_0toNA*100,
+                     tocrs = "ESRI:54030",
+                     index_main_title = "",
+                     index_label = "",
+                     colorpal = pal_share_nuuk,
+                     breakvals =  c(0,10,20,40,60,80, Inf),
+                     breaknames = c("0-10", "10-20","20-40","40-60","60-80", "80-100")) )
+
+
+
+(plt_share_of_gl_this_study <- 
+    create_index_map(r_index = r_fraction_gl_HYDE_0toNA*100,
+                     tocrs = "ESRI:54030",
+                     index_main_title = "",
+                     index_label = "",
+                     colorpal = pal_share_nuuk,
+                     breakvals =  c(0,10,20,40,60,80, Inf),
+                     breaknames = c("0-10", "10-20","20-40","40-60","60-80", "80-100")) )
+
+
+(plt_share_of_agricultural_land_2020 <-
+    create_index_map(r_index = r_fraction_gl_cl_total_0toNA*100,
+                     tocrs = "ESRI:54030",
+                     index_main_title = "",
+                     index_label = "",
+                     colorpal = pal_share_nuuk,
+                     breakvals =  c(0,10,20,40,60,80, Inf),
+                     breaknames = c("0-10", "10-20","20-40","40-60","60-80", "80-100")) )
+
+# now use walk to save each panel separately (png)
+layers <- list(
+  plt_fcrs, 
+  plt_SI_v3.0, 
+  plt_share_of_HYDE_gl_2020,
+  plt_share_of_cl_2020,
+  plt_share_of_gl_this_study, 
+  plt_share_of_agricultural_land_2020
+)
+nameLayers <- c(
+  "FCR",
+  "SI",
+  "HYDE_gl_fraction_2020",
+  "cl_fraction_2020",
+  "gl_fraction_this_study",
+  "agricultural_land_fraction_2020"
+)
+
+map(1:length(layers), ~ f_save_pngs(i = ., fig_folder = "ext_fig_1_panels"))
+
+
+```
+
+
+
+## Extended Data Fig. 2  - uncertainty
+
+```{r}
+# Get simulated AGB data
+AGB_simulated <- 
+  here("Data", "Input", "AGB", "5arcmin", "Simulated", 
+       "simulation_results_where_igbp6to10or16gl_every_year_2001_2020_5arcmin_AGBunit_kg_ha_n1000.tif") %>% 
+  rast() ### this was in 4TB disk
+
+
+  # convert to df
+df_sim <-   AGB_simulated %>%
+  as.data.frame(., xy = T) %>%
+  as_tibble()
+
+# calculate Interannual variability for AGB --> done for all years
+agb_iv <- df_sim %>%
+  dplyr::select(contains("agb_med")) %>%
+  mutate(iv_agb = 100* as.matrix(.) %>% rowcvs()) %>%
+  bind_cols(df_sim %>% dplyr::select(x,y)) %>%  # get the coordinates
+  dplyr::select(x,y, iv_agb) %>%
+  rast(., type = "xyz", crs = "EPSG:4326") %>%
+  resample(., template_rast_5arcmin)
+
+
+  ## calculate CV for AGB --> done for all years
+agb_cv_vars <- df_sim %>%
+  #dplyr::select(agb_cv_2008,agb_cv_2009,agb_cv_2010, agb_cv_2011,agb_cv_2012)
+   dplyr::select(contains("agb_cv")) 
+
+agb_cv_2001_2020 <- agb_cv_vars %>%
+  mutate(agb_cv_average = rowMedians(as.matrix(agb_cv_vars),na.rm = TRUE)) %>%
+  bind_cols(df_sim %>% dplyr::select(x,y)) %>%
+  dplyr::select(x,y, agb_cv_average) %>%
+  rast(., type = "xyz", crs = "EPSG:4326") %>%
+  resample(., template_rast_5arcmin)
+
+
+# Plot
+  ## Interannual variability
+(plt_agb_iv <- 
+  create_index_map2(r_index = agb_iv,
+                   tocrs = "ESRI:54030",
+                   index_main_title = "Interannual variability in aboveground biomass (AGB ) over 2001−2020 [%]",
+                   index_label = "Interannual variability in % (median 21%)",
+                   colorpal = pal_cv,
+                   breakvals = c(0,10,20,30,40,50,Inf),
+                   breaknames = c("< 10",
+                                  "10-20",
+                                  "20-30",
+                                  "30-40",
+                                  "40-50",
+                                  "> 50"))) 
+
+
+(plt_agb_cv<-
+  create_index_map(r_index = agb_cv_2001_2020*100,
+                   tocrs = "ESRI:54030",
+                   index_main_title = "Uncertainty related to median AGB\n over 2001-2020 measured with coefficient of variation (CV)",
+                   index_label = "CV in % (median 41%)",
+                   colorpal = pal_cv,
+                   breakvals = c(0,10,20,30,40,50,Inf),
+                   breaknames = c("< 10",
+                                  "10-20",
+                                  "20-30",
+                                  "30-40",
+                                  "40-50",
+                                  "> 50"))) 
+
+
+
+
+plts_agbIV_agbCV <- tmap_arrange(
+  plt_agb_iv,
+  plt_agb_cv,
+  ncol = 2
+)
+plts_agbIV_agbCV
+
+tmap_save(plts_agbIV_agbCV, 
+          here("Extended_data_and_figs", "extended_figs", "agbIV_agbCV_in_IGBP_areas-revised.pdf"))
+
+tmap_save(plts_agbIV_agbCV, 
+          here("Extended_data_and_figs", "extended_figs", "agbIV_agbCV_in_IGBP_areas-revised.png"))
+
+
+
+# Median values for IV and CV
+median(values(agb_iv, na.rm = TRUE)) # 21
+median(values(agb_cv_2001_2020, na.rm = TRUE)) # 41
+
+
+
+```
+
+
+
+
+
+#added by reeti: new ext fig 2
+
+-agb cv(only 2020) and crop cv
+-also interannual agb variation for fun (but prob not used anymore?)
+
+```{r}
+
+#need to have pixel_df etc in memory (from spam vs gaez comparison code)
+
+tmap_mode("plot")
+
+fig_out_dir <- here(
+  "Extended_data_and_figs",
+  "extended_figs",
+  "agb_crop_uncertainty_pngs"
+)
+
+if (!dir.exists(fig_out_dir)) {
+  dir.create(fig_out_dir, recursive = TRUE)
+}
+
+
+pal_agb_iv <- scico(n = 6, palette = "nuuk", direction = -1)
+agb_iv_breakvals <- c(0, 10, 20, 30, 40, 50, Inf)
+agb_iv_breaknames <- c(
+  "< 10",
+  "10–20",
+  "20–30",
+  "30–40",
+  "40–50",
+  "> 50"
+)
+
+# AGB CV 2020: narrower scale because values are mostly lower (new puf distributions are much tighter)
+pal_agb_cv <- scico(n = 6, palette = "nuuk", direction = -1)
+agb_cv_breakvals <- c(0, 5, 10, 15, 20, 25, Inf)
+agb_cv_breaknames <- c(
+  "< 5",
+  "5–10",
+  "10–15",
+  "15–20",
+  "20–25",
+  "> 25"
+)
+
+# Crop CV ADM1: broader scale because crop CV is much higher
+pal_crop_cv <- scico(n = 6, palette = "nuuk", direction = -1)
+crop_cv_breakvals <- c(0, 25, 50, 75, 100, 125, Inf)
+crop_cv_breaknames <- c(
+  "< 25",
+  "25–50",
+  "50–75",
+  "75–100",
+  "100–125",
+  "> 125"
+)
+
+save_clean_tmap <- function(plot_obj, filename) {
+  tmap_save(
+    plot_obj + tm_layout(main.title = "", legend.show = FALSE),
+    filename = filename,
+    width = 160,
+    height = 90,
+    units = "mm",
+    dpi = 450,
+    bg = "transparent"
+  )
+}
+
+
+AGB_simulated <- here(
+  "Data", "Input", "AGB", "5arcmin", "Simulated",
+  "simulation_results_where_igbp6to10or16gl_every_year_2001_2020_5arcmin_AGBunit_kg_ha_n1000.tif"
+) |>
+  rast()
+
+
+# AGB interannual variability, 2001–2020
+agb_med_layers <- AGB_simulated[[grep("^agb_med_", names(AGB_simulated))]]
+agb_iv <- app(
+  agb_med_layers,
+  fun = function(x) {
+    m <- mean(x, na.rm = TRUE)
+    s <- stats::sd(x, na.rm = TRUE)
+
+    if (is.na(m) || m == 0) {
+      return(NA_real_)
+    }
+
+    100 * s / m
+  }
+)
+names(agb_iv) <- "iv_agb"
+agb_iv <- resample(agb_iv, template_rast_5arcmin)
+agb_iv_median <- median(values(agb_iv, na.rm = TRUE), na.rm = TRUE)
+
+plt_agb_iv <- create_index_map2(
+  r_index = agb_iv,
+  tocrs = "ESRI:54030",
+  index_main_title = "",
+  index_label = paste0(
+    "Interannual variability (%)\nMedian = ",
+    round(agb_iv_median),
+    "%"
+  ),
+  colorpal = pal_agb_iv,
+  breakvals = agb_iv_breakvals,
+  breaknames = agb_iv_breaknames
+)
+
+save_clean_tmap(
+  plt_agb_iv,
+  here(fig_out_dir, "extended_fig_AGB_interannual_variability_pct_clean.png")
+)
+
+
+# AGB CV uncertainty, 2020 only
+agb_cv_2020_pct <- AGB_simulated[["agb_cv_2020"]] * 100
+names(agb_cv_2020_pct) <- "agb_cv_2020_pct"
+agb_cv_2020_pct <- resample(agb_cv_2020_pct, template_rast_5arcmin)
+agb_cv_median <- median(values(agb_cv_2020_pct, na.rm = TRUE), na.rm = TRUE)
+
+plt_agb_cv <- create_index_map2(
+  r_index = agb_cv_2020_pct,
+  tocrs = "ESRI:54030",
+  index_main_title = "",
+  index_label = paste0(
+    "Coefficient of variation (%)\nMedian = ",
+    round(agb_cv_median),
+    "%"
+  ),
+  colorpal = pal_agb_cv,
+  breakvals = agb_cv_breakvals,
+  breaknames = agb_cv_breaknames
+)
+
+save_clean_tmap(
+  plt_agb_cv,
+  here(fig_out_dir, "extended_fig_AGB_CV_uncertainty_2020_pct_clean.png")
+)
+
+
+# Crop yield CV uncertainty, ADM1
+# Assumes these are already in memory: (form gaez spam comparison)
+#   pixel_df
+#   dist_adm1
+#   adm1_poly
+#   template_rast_5arcmin
+adm1_crop_count <- pixel_df |>
+  group_by(adm1_gid) |>
+  summarise(n_crops = n_distinct(crop), .groups = "drop")
+
+adm1_median_cv <- dist_adm1 |>
+  dplyr::select(adm1_gid, implied_cv) |>
+  rename(median_cv = implied_cv) |>
+  left_join(adm1_crop_count, by = "adm1_gid")
+
+max_median_cv <- max(adm1_median_cv$median_cv, na.rm = TRUE)
+cat(sprintf("Max median CV across ADM1 units: %.2f\n", max_median_cv))
+
+adm1_map_cv <- adm1_poly |>
+  left_join(adm1_median_cv, by = c("GID_1" = "adm1_gid")) |>
+  mutate(
+    cv_pct = median_cv * 100,
+    cv_bin_id = cut(
+      cv_pct,
+      breaks = crop_cv_breakvals,
+      labels = seq_along(crop_cv_breaknames),
+      include.lowest = TRUE,
+      right = FALSE
+    ),
+    cv_bin_id = as.integer(as.character(cv_bin_id))
+  )
+crop_cv_median <- median(adm1_map_cv$cv_pct, na.rm = TRUE)
+
+# Rasterize ADM1 bins to avoid ADM1 borders entirely
+# remove Fiji Northern ADM1 only, because it creates false horizontal line
+adm1_map_cv_fixed_clean <- adm1_map_cv |>
+  sf::st_make_valid() |>
+  sf::st_transform("EPSG:4326") |>
+  filter(!(GID_1 == "FJI.3_1"))
+
+cat("\nRemoved ADM1 geometry causing antimeridian artifact:\n")
+print(
+  adm1_map_cv |>
+    filter(GID_1 == "FJI.3_1") |>
+    sf::st_drop_geometry() |>
+    dplyr::select(any_of(c("GID_1", "NAME_1", "COUNTRY", "GID_0", "cv_pct", "cv_bin_id")))
+)
+
+adm1_map_cv_vect <- adm1_map_cv_fixed_clean |>
+  terra::vect()
+
+crop_cv_adm1_bin_rast <- terra::rasterize(
+  adm1_map_cv_vect,
+  template_rast_5arcmin,
+  field = "cv_bin_id",
+  touches = TRUE
+)
+
+names(crop_cv_adm1_bin_rast) <- "crop_cv_bin"
+
+
+# Plot categorical raster as numeric bins
+plt_crop_cv_adm1 <- create_index_map2(
+  r_index = crop_cv_adm1_bin_rast,
+  tocrs = "ESRI:54030",
+  index_main_title = "",
+  index_label = paste0(
+    "Yield uncertainty, CV (%)\nMedian = ",
+    round(crop_cv_median),
+    "%"
+  ),
+  colorpal = pal_crop_cv,
+  breakvals = c(0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5),
+  breaknames = crop_cv_breaknames
+)
+
+save_clean_tmap(
+  plt_crop_cv_adm1,
+  here(fig_out_dir, "extended_fig_crop_yield_CV_uncertainty_ADM1_pct_clean.png")
+)
+
+
+cat("\nMedian values:\n")
+cat(sprintf("AGB interannual variability: %.1f%%\n", agb_iv_median))
+cat(sprintf("AGB CV uncertainty, 2020:    %.1f%%\n", agb_cv_median))
+cat(sprintf("Crop ADM1 CV uncertainty:    %.1f%%\n", crop_cv_median))
+
+# AGB interannual variability: 20.9%
+# AGB CV uncertainty, 2020:    19.1%
+# Crop ADM1 CV uncertainty:    64.5%
+
+
+#legends:
+legend_out_dir <- here(
+  "Extended_data_and_figs",
+  "extended_figs",
+  "agb_crop_uncertainty_pngs"
+)
+if (!dir.exists(legend_out_dir)) {
+  dir.create(legend_out_dir, recursive = TRUE)
+}
+save_horizontal_legend <- function(labels, colors, title, filename) {
+  legend_df <- tibble(
+    x = seq_along(labels),
+    y = 1,
+    label = factor(labels, levels = labels)
+  )
+  p <- ggplot(legend_df, aes(x = x, y = y, fill = label)) +
+    geom_tile(width = 1, height = 1, colour = NA) +
+    scale_fill_manual(values = setNames(colors, labels), drop = FALSE) +
+    scale_x_continuous(
+      breaks = seq_along(labels),
+      labels = labels,
+      expand = c(0, 0)
+    ) +
+    scale_y_continuous(expand = c(0, 0)) +
+    guides(fill = "none") +
+    labs(title = title) +
+    coord_fixed(ratio = 0.35, clip = "off") +
+    theme_void(base_size = 10) +
+    theme(
+      plot.title = element_text(
+        hjust = 0.5,
+        size = 10,
+        face = "plain",
+        margin = margin(b = 4)
+      ),
+      axis.text.x = element_text(
+        size = 8,
+        colour = "black",
+        margin = margin(t = 3)
+      ),
+      plot.margin = margin(4, 4, 12, 4)
+    )
+  ggsave(
+    filename = filename,
+    plot = p,
+    width = 95,
+    height = 22,
+    units = "mm",
+    dpi = 450,
+    bg = "transparent"
+  )
+}
+agb_iv_legend_cols <- scico(
+  n = length(agb_iv_breaknames),
+  palette = "nuuk",
+  direction = -1
+)
+save_horizontal_legend(
+  labels = agb_iv_breaknames,
+  colors = agb_iv_legend_cols,
+  title = "Interannual variability (%)",
+  filename = here(legend_out_dir, "legend_AGB_interannual_variability_pct.png")
+)
+agb_cv_legend_cols <- scico(
+  n = length(agb_cv_breaknames),
+  palette = "nuuk",
+  direction = -1
+)
+save_horizontal_legend(
+  labels = agb_cv_breaknames,
+  colors = agb_cv_legend_cols,
+  title = "Coefficient of variation (%)",
+  filename = here(legend_out_dir, "legend_AGB_CV_2020_pct.png")
+)
+crop_cv_legend_cols <- scico(
+  n = length(crop_cv_breaknames),
+  palette = "nuuk",
+  direction = -1
+)
+save_horizontal_legend(
+  labels = crop_cv_breaknames,
+  colors = crop_cv_legend_cols,
+  title = "Yield uncertainty, CV (%)",
+  filename = here(legend_out_dir, "legend_crop_yield_CV_ADM1_pct.png")
+)
+
+```
+
+
+
+```{r}
+
+# # Read plt_crop_cv (made in 1_compare_yield_spam_gaezv5.Rmd)
+# adm1_cv_raster_cap <- terra::rast(
+#   here("Codes", "sensitivity_analysis", "MC_outputs", "yield_adm1_median_cv_raster_capped.tif")
+# )
+
+
+# # Reset any global options that may hide/clip legend components
+# tmap_options_reset()
+
+# # Create map with breakvals limited to c(0, 2)
+
+# create_index_map_crop <- function(r_index, index_label, index_main_title,
+#                                   colorpal, breakvals, breaknames = NULL,
+#                                   tocrs = NA) {
+#   if (!is.na(tocrs)) {
+#     r_index <- terra::project(r_index, tocrs, mask = TRUE)
+#   }
+
+#   tm_shape(r_index, raster.downsample = FALSE) +
+#     tm_raster(
+#       palette = colorpal,
+#       breaks = breakvals,
+#       labels = breaknames,
+#       title = index_label,
+#       legend.is.portrait = FALSE
+#     ) +
+#     tm_shape(adm10_simple_faoadded_rob) +
+#     tm_borders(col = NA, lwd = 0.33) +
+#     tm_layout(
+#       main.title = index_main_title,
+#       main.title.position = "center",
+#       legend.show = TRUE,
+#       legend.outside = TRUE,
+#       legend.outside.position = "bottom",
+#       legend.outside.size = 0.25,
+#       frame = FALSE,
+#       inner.margins = c(0.12, 0.02, 0.16, 0.02) # extra space top+bottom
+#     )
+# }
+
+# # 4 colors for 4 intervals (0-0.5, 0.5-1, 1-1.5, 1.5-2)
+# pal_agb_4 <- scico::scico(n = 4, palette = "bamako", direction = -1)
+
+# plt_crop_cv <- create_index_map_crop(
+#   r_index = adm1_cv_raster_cap,
+#   tocrs = "ESRI:54030",
+#   index_main_title = "Crop yield coefficient of variation (log-ratio SD) by ADM1",
+#   index_label = "Log-ratio SD (capped at 2)",
+#   colorpal = pal_agb,#[2:5],  # same Fig 2 AGB palette range
+#   breakvals = c(0, 0.5, 1, 1.5, 2),
+#   breaknames = c("0-0.5", "0.5-1.0", "1.0-1.5", "1.5-2.0")
+# )
+
+# plt_crop_cv
+
+# tmap_save(plt_crop_cv, 
+#           here("Extended_data_and_figs", "extended_figs", "ExtDataFigNew3_yield_adm1_median_cv_raster_capped.pdf"))
+
+# tmap_save(plt_crop_cv, 
+#           here("Extended_data_and_figs", "extended_figs", "ExtDataFigNew3_yield_adm1_median_cv_raster_capped.png"))
+
+```
+
+## Extended Data Fig. 3  - 21 / 27 nutrients & priority conservation areas
+
+see "supplementary_plot_nutrients.Rmd"
+
+Additionally, we targeted areas where changes would not significantly harm the production of other nutrients, focusing on regions where the production of 21 out of 27 other nutrients remained stable or increased following the land use change 
+
+
+```{r}
+
+# get the data:
+protein_and_kcal_AlltoCL_recoded_fixed_21nutrients_not_decreasing <- 
+  here("Data", "Intermediate_input", "v5_protein_and_kcal_AlltoCL_recoded_fixed_21nutrients_not_decreasing.tif") |> 
+  rast()
+
+protein_and_kcal_AlltoGL_recoded_fixed_21nutrients_not_decreasing <- 
+  here("Data", "Intermediate_input", "v5_protein_and_kcal_AlltoGL_recoded_fixed_21nutrients_not_decreasing.tif") |> 
+  rast()
+
+
+#######################
+plot(r_nutrient_yield_change_between_existing_to_AlltoGL_recoded_sum_gte21)
+plot(r_nutrient_yield_change_between_existing_to_AlltoCL_recoded_sum_gte21)
+
+test <- 
+  classify(r_nutrient_yield_change_between_existing_to_AlltoGL_recoded_sum_gte21, cbind(NA,0)) +
+  classify(r_nutrient_yield_change_between_existing_to_AlltoCL_recoded_sum_gte21, cbind(NA,0)) 
+plot(test, main = "Areas where 21 out of 27 nutrients remain stable or increase after land use change")
+
+breaknames_updated <- c("No potential", 
+                        "Moderate potential", 
+                        "High potential", 
+                        "Very high potential") 
+
+
+pal_AlltoCL <- c("#e0e0e0", "#9CE2D5", "#6DCBD6", "#3B567A")
+pal_AlltoGL <- c("#e0e0e0", "#eae8a4", "#eac324", "#cc6633")
+
+
+# All to CL
+(plt_AlltoCL_plus21nutrients_not_decreasing <-
+  create_index_map2(r_index = protein_and_kcal_AlltoCL_recoded_fixed_21nutrients_not_decreasing,
+                   tocrs = "ESRI:54030",
+                   index_main_title = "", # Land use shifts for increased protein and energy under scenario 'All to cropland' (All to CL), while maintaining nutrient balance
+                   index_label = "",
+                   colorpal = pal_AlltoCL,
+                    breakvals = c(-Inf, -554, 2, 778, Inf),
+                   breaknames = breaknames_updated))
+
+# All to GL
+(plt_AlltoGL_plus21nutrients_not_decreasing <-
+  create_index_map2(r_index = protein_and_kcal_AlltoGL_recoded_fixed_21nutrients_not_decreasing,
+                   tocrs = "ESRI:54030",
+                   index_main_title = "", # Land use shifts for increased protein and energy under scenario 'All to grazing land' (All to GL), while maintaining nutrient balance
+                   index_label = "",
+                   colorpal = pal_AlltoGL,
+                   breakvals = c(-Inf, 6, 8, 12, Inf),
+                   breaknames = breaknames_updated))
+
+
+
+# Priority conservation regions (now in 11_reality_check_map)
+r_areas_where_conversion_not_realistic_combined_5arcmin_NAto0 <- 
+  ifel(is.na(r_areas_where_conversion_not_realistic_combined_5arcmin), 
+       0,
+       r_areas_where_conversion_not_realistic_combined_5arcmin) |> 
+  mask(r_fraction_gl_cl_total_0toNA)
+
+
+
+(plt_priority_conservation_areas <- 
+    create_index_map2(r_index = r_areas_where_conversion_not_realistic_combined_5arcmin_NAto0, 
+                     tocrs = "ESRI:54030",
+                     index_main_title = "", #Conservation priority regions within our study area
+                     index_label = "",
+                     colorpal = c("#3B567A", "#e0e0e0"), # option c("#436D81", "#FEFEB2"), 
+                     breakvals =  c(-Inf, 0.1, Inf ), 
+                     breaknames = c("Other areas", "Priority area")))
+
+
+
+# Combine plots
+plts_ext_data_fig_3 <-
+  tmap_arrange(
+    plt_AlltoCL_plus21nutrients_not_decreasing,
+    plt_AlltoGL_plus21nutrients_not_decreasing,
+    plt_priority_conservation_areas,
+    ncol = 3
+  )
+
+tmap_save(plts_ext_data_fig_3, 
+          here("Extended_data_and_figs", "extended_figs", "ExtendedDataFig3.pdf"))
+
+
+
+# Link to Illustrator
+layers <- list(
+  plt_AlltoCL_plus21nutrients_not_decreasing, 
+  plt_AlltoGL_plus21nutrients_not_decreasing, 
+  plt_priority_conservation_areas
+)
+
+nameLayers <- c(
+  "AlltoCL_plus21nutrients_not_decreasing",
+  "AlltoGL_plus21nutrients_not_decreasing",
+  "priority_conservation_areas"
+)
+
+map(1:length(layers), ~f_save_pngs_extended_figs(.x, "Ext_Fig3")) 
+
+
+tmap_save(plts_ext_data_fig_3, 
+          here("Extended_data_and_figs", "extended_figs", "ExtendedDataFig3.png"))
+
+
+
+```
+
+

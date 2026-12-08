@@ -1,0 +1,319 @@
+---
+title: "LUR"
+author: "Johannes Piipponen"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+
+Present the results using LUR approach developed by Hannah van Zanten (We implement this approach globally):
+https://link.springer.com/article/10.1007/s11367-015-0944-1
+
+
+
+# Get protein digestibility data
+
+This is needed to calculate LUR.
+
+We conducted a preliminary literature review to determine the digestibility values of various food items. In doing so, we found digestibility values for most of the SPAM crops and all of the meat items. Subsequently, we calculated average digestibility values for both SPAM food crops and meat items. However, we were unable to find the digestibility values for the SPAM items "Yams", "Roots, Other", "Bananas", and "Plantains".
+
+For these items, we used a single average value derived from the mean digestibility values of the 27 other SPAM food crops. This was considered a reasonable approximation given the lack of available data for these specific crops. The comprehensive table of protein digestibility values used in our analysis, including the references from which the information was derived, can be found in the Appendix
+
+```{r}
+# Read the excel file into a data frame
+digest_raw <- readxl::read_excel(here("Data", "Input", "other", "Protein_digestibility.xlsx"))
+digest_raw$Protein_digestibility_mean_percent <-
+  as.numeric(digest_raw$Protein_digestibility_mean_percent)
+
+
+digest_raw <- digest_raw %>% 
+  mutate(across(where(is.numeric), ~ round(., digits = 1))) 
+
+# Separate animal related items into a separate table
+animal_items <- 
+  dplyr::filter(digest_raw, Item %in% c("Cattle meat", "Sheep and goat meat", "Cattle milk")) %>% 
+  dplyr::select(Item, Protein_digestibility_mean_percent)
+
+
+
+# Separate plant items into a separate table
+plant_items <- 
+  dplyr::filter(digest_raw, !grepl("meat", Item, ignore.case = TRUE)) %>%
+  dplyr::select(Item, SPAM_name, Protein_digestibility_mean_percent)
+
+
+
+
+# Save the sources in a separate table
+ref <- digest_raw %>%
+  dplyr::select(Item, Source, Notes)
+
+
+
+# ---------------------------------------------------- calculate averages
+livestockProt_digestibility <- mean(animal_items$Protein_digestibility_mean_percent, na.rm = TRUE)
+plant_digestibility <- mean(plant_items$Protein_digestibility_mean_percent, na.rm = TRUE)
+
+livestockProt_digestibility # 94
+plant_digestibility # 84
+```
+
+
+```{r}
+# MY updated:
+create_index_map2 <- function(r_index, index_label, index_main_title,
+                             colorpal, breakvals,
+                             breaknames = NULL,
+                             color_midpoint = NULL, tocrs = NA, colorNA = NULL){
+  if (!is.na(tocrs)){
+    r_index <- project(r_index, tocrs, mask = TRUE)
+  }
+  index_map <- tm_shape(r_index,
+                        raster.downsample = FALSE) +
+    tm_raster(col.scale = tm_scale_intervals(
+                values = colorpal,
+                breaks = breakvals,
+                labels = breaknames),
+              col.legend = tm_legend(
+                title = index_label,
+                orientation = "horizontal")) +
+    tm_layout(main.title = index_main_title,
+              main.title.position = "center",
+              main.title.size = 1,
+              legend.bg.color = "white",
+              legend.outside = TRUE,
+              legend.title.size = 1,
+              legend.text.size = 1,
+              legend.outside.size = 0.2,
+              legend.outside.position = "bottom",
+              frame = FALSE) +
+    tm_shape(adm10_simple_faoadded_rob) +
+    tm_borders(col = NA, lwd = 0.33)
+  
+  return(index_map)
+}
+```
+
+
+# LUR utilizing GAEZ derived yields 
+
+In this scenario, both plant-based and animal-based protein production are known:
+
+- Plant-based protein production is available for current croplands and areas where grasslands (GL) can be converted to cropland (CL).
+- Animal-based protein production is available for both GL areas and former CL areas (without gl) that are now used for grazing.
+
+Question: Does this include areas where, for example, a cell currently has 20% GL and 30% CL, but we need a scenario where 50% of the cell is GL (ALL GL scenario)?
+To address this, we already know how many hectares are required to produce 1 kg of protein (derived directly from FCR).
+Does this change if a larger share of the cell is allocated to grazing? 
+Answer: No, as the calculation is based on biomass per hectare, which remains constant.
+
+
+#edited by reeti (no digestibility multiplication here as we now use digestible raster as the main input)
+```{r}
+# first create few masks -- not needed anymore
+# SI_5arcmin_range_1to10 <- SI_5arcmin
+# SI_5arcmin_range_1to33 <- SI_5arcmin
+# #SI_5arcmin_range_1to10 <- ifel(SI_5arcmin_range_1to10 >= 1 & SI_5arcmin_range_1to10 < 10, 1, NA)
+# SI_5arcmin_range_1to33 <- ifel(SI_5arcmin_range_1to33 >= 1 & SI_5arcmin_range_1to33 < 33, 1, NA)
+
+# Analyze existing and GAEZ estimated yields to calculate LUR
+
+# all the other data from intermediate inputs
+#LO_existing_plus_predicted_areas_NAto0
+
+
+#these are now digestible (because of the new additions to previos scripts)
+v5_agb_prot_existing_plus_new_areas_kg_ha <- rast(here("Data","Intermediate_input",
+  "r_v5_agb_prot_existing_plus_new_areas_kg_ha.tif"))
+v5_crop_prot_existing_plus_new_areas_kg_ha <- rast(here("Data","Intermediate_input",
+  "r_v5_crop_prot_existing_plus_new_areas_kg_ha_Rnew.tif"))
+
+
+  # LO (see the paper for the abbreviations)
+LO_existing_plus_predicted_areas <- 
+  1 / v5_agb_prot_existing_plus_new_areas_kg_ha # no digestibility needed
+  # convert NA to 0 to make multiplication easier
+LO_existing_plus_predicted_areas_NAto0 <-
+  classify(LO_existing_plus_predicted_areas, cbind(NA, 0))
+
+
+
+
+
+  # HDP
+HDP_predicted <- #not "predicted" but derived from GAEZ estimates
+  v5_crop_prot_existing_plus_new_areas_kg_ha        # * plant_digestibility         #commented out by reeti, as we now use digestible raster as the main input
+HDP_predicted_NAto0 <- classify(HDP_predicted, cbind(NA,0))
+  
+  # "how much human digestible protein in 1 kg of animal protein
+digestibleAnimalProtein <- 1       # * livestockProt_digestibility                  #commented out by reeti, as we now use digestible raster as the main input 
+
+
+  # LUR
+LUR_protein <- 
+  (LO_existing_plus_predicted_areas_NAto0 * HDP_predicted_NAto0) / 
+  digestibleAnimalProtein
+
+LUR_protein <- mask(LUR_protein, r_fraction_gl_cl_total_0toNA)
+names(LUR_protein) <- "LUR protein"
+
+
+
+# Plot
+pal_lur <- scico(n =5, palette = "imola", direction = -1, begin = 0.15, end = 0.99) 
+
+create_index_map2(r_index = LUR_protein, 
+                     tocrs = "ESRI:54030",
+                     index_main_title = "LUR using prot ylds and land demand for animals and crops (GAEZ estimates for mis regs)",
+                     index_label = "[LUR]",
+                     colorpal = pal_lur,
+                     breakvals = c(0, 1, 10, 100,  Inf),
+                     breaknames = c("< 1", "1-10","10-100",">100"))
+
+
+
+
+
+
+
+# test median LUR
+df_LUR_protein<- 
+  terra::as.data.frame(LUR_protein, xy = T)
+
+df_LUR_protein <- df_LUR_protein %>% 
+  dplyr::select(-x,-y)
+
+median(df_LUR_protein$`LUR protein`, na.rm = T)
+
+
+df_LUR_protein_medians <- 
+  map_df(df_LUR_protein, ~ data.frame(median = median(., na.rm = TRUE)))
+
+df_LUR_protein_medians                             
+
+
+
+# save
+writeRaster(LUR_protein, 
+            here("Data", "Intermediate_input","v5_LUR_protein_Rnew.tif"),
+            overwrite = T)
+
+
+###### get the file
+r_LUR_protein <- 
+  here("Data", "Intermediate_input","v5_LUR_protein_Rnew.tif") %>%
+  rast()
+
+```
+
+# LUR for energy/kcal
+
+- Kcal yields across all agricultural land
+- digestibility not accountet for?
+
+#the kcal raster are already digestible since FAO conversion factors account for that
+```{r}
+r_kcal_from_AGB_MM_perha_gaez_mean_existing_plus_newareas <-
+  here("Data", "Intermediate_input",
+       "r_v5_kcal_from_AGB_MM_perha_gaez_mean_existing_plus_newareas.tif") |> 
+  rast()
+
+r_crop_kcal_existing_plus_new_areas_MM_ha <-
+  here("Data", "Intermediate_input",
+       "r_v5_crop_kcal_existing_plus_new_areas_MM_ha_Rnew.tif") |> 
+  rast()
+
+
+# Convert to 1000 kcal per ha
+# For example, if unit was (in MM kcal) 2 --> it is now 2000 (2 * 1000)
+r_kcal_from_AGB_1000kcal_perha_existing_plus_newareas <-
+  r_kcal_from_AGB_MM_perha_gaez_mean_existing_plus_newareas * 1000
+
+r_kcal_from_crops_1000kcal_perha_existing_plus_newareas <-
+  r_crop_kcal_existing_plus_new_areas_MM_ha * 1000
+
+
+# Calculate LO for energy
+# Amount of hectares needed to produce 1 kcal of energy
+LO_existing_plus_predicted_areas_energy <- 
+  1 / r_kcal_from_AGB_1000kcal_perha_existing_plus_newareas
+
+LO_existing_plus_predicted_areas_energy_NAto0 <-
+  classify(LO_existing_plus_predicted_areas_energy, cbind(NA, 0))
+
+
+# HDP for energy
+# HDP = "the amount of energy that crops can produce per hectare in the same cell"
+HDP_energy_NAto0 <- 
+  classify(r_kcal_from_crops_1000kcal_perha_existing_plus_newareas,
+           cbind(NA, 0))
+
+# No digestibility!
+LUR_energy <- 
+  (LO_existing_plus_predicted_areas_energy_NAto0 * 
+     HDP_energy_NAto0) / 
+  1 # no digestibility accounted for, so this is 1
+
+LUR_energy <- 
+  mask(LUR_energy, r_fraction_gl_cl_total_0toNA)
+names(LUR_energy) <- "LUR energy"
+
+
+# Plot
+
+create_index_map2(r_index = LUR_energy, 
+                     tocrs = "ESRI:54030",
+                     index_main_title = "LUR using kcal ylds and land demand for animals and crops (GAEZ estimates for mis regs)",
+                     index_label = "[LUR]",
+                     colorpal = pal_lur,
+                     breakvals = c(0, 1, 10, 100,  Inf),
+                     breaknames = c("< 1", "1-10","10-100",">100"))
+# Interpretation: quite similar to protein figure!
+
+
+# Median lur
+median(values(LUR_energy, na.rm = T))
+
+# Save 
+writeRaster(LUR_energy, 
+            here("Data", "Intermediate_input","v5_LUR_energy_Rnew.tif"),
+            overwrite = T)
+
+# get the file
+r_LUR_energy <- 
+  here("Data", "Intermediate_input","v5_LUR_energy_Rnew.tif") %>%
+  rast()
+
+
+
+```
+
+# How many hectares under LUR < 1.0?
+
+```{r}
+LUR_protein_1_or_below <- ifel(LUR_protein > 1, NA, 1)
+LUR_energy_1_or_below <- ifel(LUR_energy > 1, NA, 1)
+
+plot(LUR_protein_1_or_below)
+plot(LUR_energy_1_or_below)
+
+# Land area in ha where LUR <= 1
+r_area_LUR_protein_1_or_below <- 
+  mask(r_fraction_gl_cl_total_0toNA,  # total agr land area
+       LUR_protein_1_or_below) *  
+  cellSize(r_fraction_gl_cl_total_0toNA, unit = "ha")
+
+r_area_LUR_energy_1_or_below <- 
+  mask(r_fraction_gl_cl_total_0toNA,  # total agr land area
+       LUR_energy_1_or_below) *  
+  cellSize(r_fraction_gl_cl_total_0toNA, unit = "ha")  
+
+
+
+# Global sums
+global(r_area_LUR_protein_1_or_below, "sum", na.rm = T)/1e6 
+global(r_area_LUR_energy_1_or_below, "sum", na.rm = T)/1e6 
+
+```
+
+

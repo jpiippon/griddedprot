@@ -1,0 +1,810 @@
+---
+title: "Protein production capacity from aboveground biomass (AGB)"
+author: "JP"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+
+
+# Calculate protein to energy conversion using FAOSTAT statistics
+
+```{r}
+# ---------------------------------------------------------- FAOSTAT download 
+foodBalanceSheets_semiraw <-
+  here("Data", "Input", "faostat", "foodBalanceSheets_E_All_Data_NOFLAG.csv") %>% 
+  read.csv() %>% 
+  # dplyr::select(-Element.Code,-Unit ,-c(Y2011:Y2019))
+  dplyr::select(-Element.Code,-Unit , -c(Y2010:Y2019), -c(Y2021)) #
+
+
+my_elementlist_fao <- c(
+  "Production",
+  "Food supply quantity (kg/capita/yr)",
+  "Food supply (kcal/capita/day)",
+  "Protein supply quantity (g/capita/day)")
+
+my_itemlist_fao_animals <- c("Meat", "Bovine Meat", "Mutton & Goat Meat")
+
+
+
+
+
+# ---------------------------------------- FAOSTAT animal protein to kcal
+fbs_animals <- foodBalanceSheets_semiraw %>% 
+  filter(Item %in% my_itemlist_fao_animals,
+         Element %in% my_elementlist_fao) 
+
+
+ ## pivot wider
+fbs_animals_wide <- fbs_animals %>% 
+  pivot_wider(names_from = Element, values_from = Y2020) %>% 
+  rename(prod_1000mt = "Production", # eg numbers in FIN equals Lukestat
+         supply.KgCapYr = "Food supply quantity (kg/capita/yr)",
+         supply.KcalCapD = "Food supply (kcal/capita/day)",
+         prot.gCapD = "Protein supply quantity (g/capita/day)") %>% 
+  
+  
+  ## how many kcal do we get from amount of meat containing one kg of protein - required for simple conversion from protein production to energy production
+  ## create variable protein to kcal 
+  mutate(one_kg_prot_to_kcal =  (supply.KcalCapD / prot.gCapD) * 1000,
+   #      one_kg_prot_to_kg_meat_product = ((supply.KgCapYr/365*1000) / prot.gCapD),
+         protein_fraction = (prot.gCapD*365/1000) / supply.KgCapYr) %>% # protein fraction for meat products -- not even needed?
+  # one_kg_prot_to_kg_meat_product is the same as 1/protein_fraction
+  dplyr::select(-Item.Code) %>% 
+  
+  
+  mutate_all(function(x) ifelse(is.nan(x) | is.infinite(x), NA, x))  # convert NaN values to NA
+
+
+
+
+
+
+# fill empty columns (values 0 or NA) with global averages similardly as done earlier with crops
+  ## ex with Bovine meat. First, find global average for one_kg_prot_to_kcal
+# one_kg_prot_to_kcal_bovine <- fbs_animals_wide %>% 
+#   filter(Item == "Bovine Meat", Area == "World") %>%
+#   pull(one_kg_prot_to_kcal)
+# 
+#   ## then replace 0 or NA values with this value
+# test_bovine  <- fbs_animals_wide %>% 
+#   filter(Item == "Bovine Meat") %>% 
+#   mutate(one_kg_prot_to_kcal = 
+#            ifelse(is.na(one_kg_prot_to_kcal) | one_kg_prot_to_kcal == 0 , # if one_kg_prot_to_kcal fraction = NA or 0,
+#                                    one_kg_prot_to_kcal_bovine, # fill with the global average value
+#                                    one_kg_prot_to_kcal))  # otherwise let it just be
+
+
+
+
+# do this with function for all meat items and fill also protein_fraction col if that's needed later
+f_fill_missing_nutritient_values_animals<- function(animalcategory) {
+
+   ## pull one_kg_prot_to_kcal for spesific animal species
+  one_kg_prot_to_kcal_animalcategory <- fbs_animals_wide %>% 
+  filter(Item == animalcategory, Area == "World") %>%
+  pull(one_kg_prot_to_kcal)
+  
+  ## pull protein fraction for spesific crop
+  protein_fraction_animalcategory <- fbs_animals_wide %>% 
+  filter(Item == animalcategory, Area == "World") %>%
+  pull(protein_fraction)
+  
+  
+  ## fill empty one_kg_prot_to_kcal amd protein_fraction  with global averages
+  fbs_animals_wide_filled <- fbs_animals_wide %>% 
+    filter(Item == animalcategory) %>%
+    
+    
+    ## fill one_kg_prot_to_kcal column
+    mutate(one_kg_prot_to_kcal = 
+           ifelse(is.na(one_kg_prot_to_kcal) | one_kg_prot_to_kcal == 0 , # if protein fraction = NA or 0,
+                                   one_kg_prot_to_kcal_animalcategory, # fill with the global average value
+                                   one_kg_prot_to_kcal)) %>% # otherwise let it just be    
+    
+    ## fill protein_fraction column
+    mutate(protein_fraction = 
+           ifelse(is.na(protein_fraction) | protein_fraction == 0 , 
+                                   protein_fraction_animalcategory,
+                                   protein_fraction)) 
+  
+
+  return(fbs_animals_wide_filled)
+}
+
+
+
+
+
+# Lapply this for all the animal species  --> returns a list
+fbs_animals_wide_filled_list <- 
+  lapply(my_itemlist_fao_animals, 
+         f_fill_missing_nutritient_values_animals) 
+
+# next we use bind_rows to make this reasonable looking dataframe
+fbs_animals_wide_filled <-
+  bind_rows(fbs_animals_wide_filled_list)  
+
+
+# Add Sudan rows to South Sudan (give new FAO id etc to South Sudan but use other values from Sudan)
+# sudan <- fbs_animals_wide_filled %>% 
+#   filter(Area == "Sudan") %>% 
+#   dplyr::select(-Area.Code, -Area)
+# 
+# south_sudan <- sudan %>% 
+#   mutate(Area.Code = 277,
+#          Area = "South Sudan")
+# 
+# # Combine to the fbs_animals_wide_filled
+# fbs_animals_wide_filled <- 
+#   rbind(fbs_animals_wide_filled, south_sudan)
+```
+
+
+# Aboveground biomass (AGB) om HYDE grazing lands 
+
+
+```{r}
+# ---------------------------------------------- find HYDE grazing land fraction
+r_fraction_gl <- 
+  here("Data", "Input", "HYDE", "HYDE3.3", "output", 
+       "r_fraction_hyde_grazing_lands_masked_to_MODIS_IGBP_areas_0toNA.tif") |> 
+  rast() # if value > 1 it should be just 1
+plot(r_fraction_gl, main = "fraction of grazing lands in this study (HYDE-MODIS integration)")
+
+
+r_fraction_gl[r_fraction_gl >1] <- 1
+r_fraction_gl_0toNA <- classify(r_fraction_gl, cbind(0,NA))
+r_fraction_gl_NAto0 <- classify(r_fraction_gl, cbind(NA,0))
+
+
+# Simulated AGB in 2020 masked to HYDE areas 
+# (some minor areas, where IGBP classes 6-10or16 are not covered are not present in this AGB data. But some might be visible in r_fraction_gl that also uses HYDE grazing lands)
+
+r_agb_2020_in_hyde_gl_kg_ha <-
+  here("Data", "Input", "AGB", "5arcmin", "Simulated",
+       "AGB2020_withIGPB6to10or16_in_hydeareas_kg_ha_5arcmin.tif") %>% 
+  rast()
+
+ ## AGB per pixel without any cropland mask. present result kg km2 but this is for global sums
+r_agb_kg_perpix <-
+  r_agb_2020_in_hyde_gl_kg_ha *
+  cellSize(r_agb_2020_in_hyde_gl_kg_ha, unit = "ha") *
+  r_fraction_gl
+
+
+```
+
+
+
+# Feed Conversion Ratios (FCR)  
+
+Ask Kajsa whether these can be shared!
+
+```{r}
+# Load FCR data by country
+fcr_country <- 
+  read_excel(here("Data", "Input", "fromKajsa", "FCRs_bycountry.xlsx")) %>% 
+  filter(Region != is.na(Region))
+
+
+# Add FAO country codes based on country names
+fcr_country <- fcr_country %>%
+  mutate(FAO_from_countrynamme = countrycode(.$Country, origin = "country.name",  destination = "fao"))
+
+# Similar
+# kok <- fcr_country %>%
+#   dplyr::select(Country, FAO_from_countrynamme)
+# kok2 <- adm10_simple_faoadded %>% 
+#    dplyr::select(ADMIN, FAO_ID) %>% 
+#   st_drop_geometry()
+
+# Regional medians
+fcr_regional_medians <- 
+  fcr_country %>% 
+  group_by(Region) %>% 
+  summarise(FCR_reg_median = median(FCR_totalFeedDivTotalProtoutput, na.rm = T))
+
+fcr_regional_medians # almost sensible -- what to do with russian?
+
+
+# Clean data and convert NA and 0 to regional median values
+fcr_country_clean <- fcr_country %>% 
+  dplyr::select(Country, FAO_from_countrynamme, Region, FCR_totalFeedDivTotalProtoutput)
+
+
+# Attach regional median values to the original data frame
+fcr_country_clean <- fcr_country_clean %>% 
+  left_join(fcr_regional_medians, by = "Region")
+
+
+# Replace NA and zero values with the regional median value
+fcr_country_clean <- fcr_country_clean %>% 
+  mutate(
+    FCR_kgDMperkgProtein = case_when(
+      is.na(FCR_totalFeedDivTotalProtoutput) ~ FCR_reg_median,  # Replace NA with regional median
+      FCR_totalFeedDivTotalProtoutput == 0 ~ FCR_reg_median,   # Replace zeros with regional median
+      .default = FCR_totalFeedDivTotalProtoutput)  # Otherwise, keep the original value
+  )
+
+fcr_country_clean$FCR_kgDMperkgProtein %>% summary()
+
+
+# Calculate summary of FCR values by region (optional)
+fcr_country_clean %>%
+  group_by(Region) %>%
+  summarise(
+    Min = min(FCR_kgDMperkgProtein, na.rm = TRUE),
+    Max = max(FCR_kgDMperkgProtein, na.rm = TRUE),
+    Mean = mean(FCR_kgDMperkgProtein, na.rm = TRUE),
+    Median = median(FCR_kgDMperkgProtein, na.rm = TRUE),
+    SD = sd(FCR_kgDMperkgProtein, na.rm = TRUE)
+  )
+
+
+
+
+######################################################## combine with geometries
+adm_10m_fao_id_simple_combined_with_fcr <-
+  fcr_country_clean %>%
+  left_join(adm10_simple_faoadded, .,
+             by = c("FAO_ID" = "FAO_from_countrynamme"))
+
+
+
+
+# Fill missing countries. If a FCR value of a country is missing, fill it with region median FCR value
+# Update the 'Region' column based on the conditions for 'REGION_UN'
+adm_10m_fao_id_simple_combined_with_fcr <- adm_10m_fao_id_simple_combined_with_fcr %>%
+  mutate(
+    Region = case_when(
+      is.na(Region) & REGION_UN == "Asia" ~ "EASA",  # East and Southeast Asia
+      is.na(Region) & REGION_UN == "Americas" ~ "LAM",  # Latin America and the Caribbean
+      is.na(Region) & REGION_UN == "Africa" ~ "SSA",  # Sub-Saharan Africa
+      is.na(Region) & REGION_UN == "Europe" ~ "EUR",  # Western Europe
+      is.na(Region) & REGION_UN == "Oceania" ~ "OCE",  # Oceania
+      .default =  Region  # Otherwise, keep the original value
+    )
+  )
+
+
+
+# Reattach the regional median FCR values
+adm_10m_fao_id_simple_combined_with_fcr <- 
+  adm_10m_fao_id_simple_combined_with_fcr %>%
+  left_join(fcr_regional_medians, by = "Region", suffix = c(".x", ""))
+
+
+# Finally, fill in missing FCR_kgDMperkgProtein values with regional medians
+adm_10m_fao_id_simple_combined_with_fcr <- 
+  adm_10m_fao_id_simple_combined_with_fcr %>%
+  mutate(
+    FCR_kgDMperkgProtein = case_when(
+      is.na(FCR_kgDMperkgProtein) ~ FCR_reg_median,
+      .default =  FCR_kgDMperkgProtein
+    )
+  )
+
+
+################################################################# rasterize
+r_fcr <- 
+  rasterize(adm_10m_fao_id_simple_combined_with_fcr,
+            template_rast_5arcmin,
+            field = "FCR_kgDMperkgProtein")
+
+# Calculate global mean and median of the raster values
+global(r_fcr, "mean", na.rm = T)
+median(values(r_fcr), na.rm = T)
+
+
+plot(r_fcr, main = "FCR for each country. Unit: kgDM/kgProtein")
+
+# Unsure whether these can be shared
+writeRaster(r_fcr,
+            filename = here("Data", "Input", "fromKajsa", "FCR_totalFeedDivTotalProtoutput.tif"), overwrite = TRUE)
+```
+
+
+
+# Convert AGB in HYDE grazing lands to protein
+
+
+
+```{r}
+# ------------------------------------------------ protein from AGB per ha
+r_protein_from_AGB_kg_ha <-
+  r_agb_2020_in_hyde_gl_kg_ha / r_fcr
+
+
+names(r_protein_from_AGB_kg_ha) <- c("current_herd_str") #, "average"
+
+plot(r_protein_from_AGB_kg_ha, 
+     main = "protein from AGB") 
+
+
+
+# ------------------------------------------------ protein from AGB per pixel
+r_protein_from_AGB_kg_perpix <- 
+  r_protein_from_AGB_kg_ha *
+  cellSize(r_protein_from_AGB_kg_ha, unit = "ha") *
+  r_fraction_gl
+
+```
+
+
+
+#added by reeti: same but for raster without hyde integration
+
+```{r}
+#from script 4:
+AGB_2020_no_HYDE_kg_perpix <- 
+  AGB_2020 * 
+  cellSize(r_fraction_gl_0toNA_igbp6to10or16, unit = "ha") *
+  r_fraction_gl_0toNA_igbp6to10or16
+
+
+# kg/ha
+AGB_2020_no_HYDE_kg_perpix_kg_ha <- 
+  AGB_2020_no_HYDE_kg_perpix / 
+  cellSize(r_fraction_gl_0toNA_igbp6to10or16, unit = "ha")
+
+# ------------------------------------------------ protein from AGB per ha
+r_protein_from_AGB_no_HYDE_kg_ha <-
+  AGB_2020_no_HYDE_kg_perpix_kg_ha / r_fcr
+
+
+names(r_protein_from_AGB_no_HYDE_kg_ha) <- c("current_herd_str") #, "average"
+
+plot(r_protein_from_AGB_no_HYDE_kg_ha, 
+     main = "protein from AGB") 
+
+
+
+# ------------------------------------------------ protein from AGB per pixel
+r_protein_from_AGB_no_HYDE_kg_perpix <- 
+  r_protein_from_AGB_no_HYDE_kg_ha *
+  cellSize(r_protein_from_AGB_no_HYDE_kg_ha, unit = "ha") *
+  r_fraction_gl_0toNA_igbp6to10or16
+
+
+#global protein sum in MMT
+global(r_protein_from_AGB_no_HYDE_kg_perpix, fun = "sum", na.rm = T)/1e9 
+```
+
+
+
+
+# Calculate global sums
+
+Convert per ha values to perpix
+
+
+```{r}
+# Total sustainable AGB amount in petagrams
+global(1000*r_agb_kg_perpix, "sum", na.rm = T)/1e15 
+global(1000*(r_agb_kg_perpix/0.42), "sum", na.rm = T)/1e15 
+
+# Total protein produce
+
+global(r_protein_from_AGB_kg_perpix, fun = "sum", na.rm = T)/1e9
+
+
+# -------------------------------------------- Calculate g protein per day per capita
+  # based on FAOSTAT population in 2020 was 7791709 * 1000 persons
+(1000 * global(r_protein_from_AGB_kg_perpix, fun = "sum", na.rm = T)) / # gram
+  (1000* foodBalanceSheets_semiraw %>% filter(Area == "World", Item == "Population") %>% pull(Y2020)) / # persons
+  365  # days in a year
+
+
+    # compare this to daily requirements (http://dx.doi.org/10.1016/S0140-6736(18)31788-4)
+    # average person weight = 70kg and protein need = 0.8 per kg --> needs 56g of protein per day
+((1000 * global(r_protein_from_AGB_kg_perpix, fun = "sum", na.rm = T)) / # gram of protein
+  (1000* foodBalanceSheets_semiraw %>% filter(Area == "World", Item == "Population") %>% pull(Y2020)) / # persons
+  365 ) /# days in a year
+  (0.8*70) # 6% (if all population adults and distributed evenly...)                                     
+
+    # for who many persons this would be enough?
+    # in 2020 a people would need 56g * 365d = 20440 g = 20.4kg protein in a year. Our esimate would be enough for 
+(1000 * global(r_protein_from_AGB_kg_perpix, fun = "sum", na.rm = T)) / # total protein in grams
+    (0.8*70*365) / # 20440 grams needed in a year
+  1e6                                                                                            
+
+
+# ------------------------------------------------ comparisons to other studies
+# In Van Zanten et al (2016) paper (Defining a land boundary for sustainable livestock consumption) they synthetised following numbers for beef (their Table 1)
+van_zanten_protein_beef_g_capita_day <-
+  c(5, 2, 1, 10, 2, 10, 0)
+mean(van_zanten_protein_beef_g_capita_day)
+sd(van_zanten_protein_beef_g_capita_day)                                                              
+
+
+van_zanten_protein_milk_g_capita_day <-
+  c(2, 4, 8, 8, 16, 6)
+mean(van_zanten_protein_milk_g_capita_day)
+
+
+```
+
+
+
+
+
+# Rasterize protein fraction 
+
+- not needed here anymore but might be useful
+
+```{r}
+#fbs_animals_wide_filled$protein_fraction %>% hist()
+
+# combine fbs_animals_wide_filled with geometries
+
+faoid_and_protein_fraction  <-
+  fbs_animals_wide_filled %>%
+  filter(Item == "Meat") %>% # Bovine meat
+  dplyr::select(Area.Code, protein_fraction)
+
+## create reclassification matrix
+rcl_mat_countries_to_protein_fraction <-
+  matrix(c(
+    faoid_and_protein_fraction$Area.Code,
+    faoid_and_protein_fraction$protein_fraction),
+    ncol = 2)
+
+
+## create raster where fao id has been replaced with protein_fraction
+r_protein_fraction_Meat_from_FAOtables  <-
+  cntry_raster %>%
+  classify(rcl_mat_countries_to_protein_fraction,
+           others =
+             (fbs_animals_wide_filled %>%
+                filter(Area == "World", Item == "Meat") %>%
+                pull(protein_fraction)))# use global averages for missing countries
+
+names(r_protein_fraction_Meat_from_FAOtables) <- "protein_fraction_Meat"
+plot(r_protein_fraction_Meat_from_FAOtables)
+```
+
+
+
+
+# Save rasters for intermediate use
+(edited by reeti) (saves digestible raster also)
+
+A separate script will retrieve these intermediate inputs directly from the folder to calculate the final outputs. This approach saves time.
+
+
+
+
+```{r}
+writeRaster(r_protein_from_AGB_kg_ha,
+             here("Data", "Intermediate_input","r_raw_protein_from_AGB_kg_ha.tif"),
+            overwrite = T)
+ 
+
+writeRaster(r_protein_from_AGB_kg_perpix,
+              here("Data", "Intermediate_input","r_raw_protein_from_AGB_kg_perpix.tif"),
+             overwrite = T)
+
+
+global(r_protein_from_AGB_kg_perpix, fun = "sum", na.rm = T)/1e9 
+
+
+
+
+
+#digestible
+
+livestockProt_digestibility <- 94.33333
+plant_digestibility <- 84.45
+
+
+r_digestible_protein_from_AGB_kg_ha <- r_protein_from_AGB_kg_ha * (livestockProt_digestibility / 100)
+writeRaster(r_digestible_protein_from_AGB_kg_ha,
+             here("Data", "Intermediate_input","r_protein_from_AGB_kg_ha.tif"),
+            overwrite = T)
+
+#digestible per pixel
+r_digestible_protein_from_AGB_kg_perpix <- r_protein_from_AGB_kg_perpix * (livestockProt_digestibility / 100)
+writeRaster(r_digestible_protein_from_AGB_kg_perpix,
+              here("Data", "Intermediate_input","r_protein_from_AGB_kg_perpix.tif"),
+             overwrite = T)
+
+
+# rcompare to digestible values in MMT
+r_protein_from_AGB_kg_perpix <- 
+  here("Data", "Intermediate_input","r_protein_from_AGB_kg_perpix.tif") %>% 
+  rast()
+
+# print global protein sum in MMT
+global(r_protein_from_AGB_kg_perpix, fun = "sum", na.rm = T)/1e9 
+
+r_protein_from_AGB_kg_perpix <- 
+  here("Data", "Intermediate_input","r_protein_from_AGB_kg_perpix.tif") %>% 
+  rast()
+
+(1000 * global(r_protein_from_AGB_kg_perpix, fun = "sum", na.rm = T)) / # total protein in grams 
+    (0.8*70*365) / 
+  1e6       
+
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#added by reeti: print agb and prot estimations without PUF
+
+
+```{r}
+# Logic:
+# Existing AGB raster already has PUF baked in.
+# To approximate AGB without PUF, divide each aridity class by its mean PUF.
+# Then:
+#   1) compute global AGB sum in Pg
+#   2) convert to grazing protein using FCR
+#   3) apply livestock protein digestibility for reported protein
+#   4) print global protein sum in MMT
+
+
+# AGB 2020 in HYDE grazing land areas, kg DM / ha, with PUF baked in
+r_agb_puf_kg_ha <- here(
+  "Data", "Input", "AGB", "5arcmin", "Simulated",
+  "AGB2020_withIGPB6to10or16_in_hydeareas_kg_ha_5arcmin.tif"
+) |>
+  rast()
+
+ai_class <- here(
+  "Data", "Input", "puf_plus_aridity",
+  "unep_aridity_class_5arcmin.tif"
+) |>
+  rast()
+
+r_fraction_gl <- here(
+  "Data", "Input", "HYDE", "HYDE3.3", "output",
+  "r_fraction_hyde_grazing_lands_masked_to_MODIS_IGBP_areas_0toNA.tif"
+) |>
+  rast()
+
+r_fraction_gl[r_fraction_gl > 1] <- 1
+r_fraction_gl <- classify(r_fraction_gl, cbind(0, NA))
+
+r_fcr <- here(
+  "Data", "Input", "fromKajsa",
+  "FCR_totalFeedDivTotalProtoutput.tif"
+) |>
+  rast()
+
+ai_class <- resample(ai_class, r_agb_puf_kg_ha, method = "near")
+r_fraction_gl <- resample(r_fraction_gl, r_agb_puf_kg_ha, method = "near")
+r_fcr <- resample(r_fcr, r_agb_puf_kg_ha, method = "near")
+
+puf_mean_rcl <- matrix(
+  c(
+    1, 0.20,
+    2, 0.32,
+    3, 0.35,
+    4, 0.42,
+    5, 0.50
+  ),
+  ncol = 2,
+  byrow = TRUE
+)
+
+r_puf_mean <- classify(ai_class, puf_mean_rcl, others = NA)
+r_puf_mean <- ifel(is.na(r_puf_mean) & !is.na(r_agb_puf_kg_ha), 0.35, r_puf_mean)
+
+r_agb_no_puf_kg_ha <- r_agb_puf_kg_ha / r_puf_mean
+
+# Per-pixel AGB, kg DM / pixel
+r_cell_ha <- cellSize(r_agb_no_puf_kg_ha, unit = "ha")
+
+r_agb_no_puf_kg_perpix <-
+  r_agb_no_puf_kg_ha *
+  r_cell_ha *
+  r_fraction_gl
+
+# Global AGB, Pg DM
+global_agb_no_puf_kg <- global(r_agb_no_puf_kg_perpix, "sum", na.rm = TRUE)[[1]]
+global_agb_no_puf_pg <- global_agb_no_puf_kg / 1e12
+
+
+# Raw protein, kg protein / ha
+r_protein_no_puf_raw_kg_ha <- r_agb_no_puf_kg_ha / r_fcr
+
+# Per-pixel raw protein
+r_protein_no_puf_raw_kg_perpix <-
+  r_protein_no_puf_raw_kg_ha *
+  r_cell_ha *
+  r_fraction_gl
+
+# Apply livestock protein digestibility for reported protein
+livestockProt_digestibility <- 94.33333
+livestock_digest_mult <- livestockProt_digestibility / 100
+
+r_protein_no_puf_digestible_kg_perpix <-
+  r_protein_no_puf_raw_kg_perpix * livestock_digest_mult
+
+# Global digestible grazing protein, MMT
+global_protein_no_puf_digestible_kg <-
+  global(r_protein_no_puf_digestible_kg_perpix, "sum", na.rm = TRUE)[[1]]
+
+global_protein_no_puf_digestible_mmt <-
+  global_protein_no_puf_digestible_kg / 1e9
+
+cat(sprintf("Global AGB without PUF: %.3f Pg DM\n", global_agb_no_puf_pg))
+cat(sprintf(
+  "Global grazing protein without PUF: %.3f MMT digestible protein\n",
+  global_protein_no_puf_digestible_mmt
+))
+
+```
+
+
+
+
+#added by reeti: agb upper and lower bounds
+
+
+```{r}
+#   SD = CV * mean AGB
+#   AGB_lower = AGB - SD
+#   AGB_upper = AGB + SD
+# Then convert lower/upper AGB to digestible protein using FCR and
+# livestock protein digestibility.
+
+
+# Mean/median AGB 2020 in HYDE grazing land areas, kg DM / ha
+r_agb_2020_kg_ha <- here(
+  "Data", "Input", "AGB", "5arcmin", "Simulated",
+  "AGB2020_withIGPB6to10or16_in_hydeareas_kg_ha_5arcmin.tif"
+) |>
+  rast()
+
+# AGB simulation output containing CV layers
+r_agb_cv_all <- here(
+  "Data", "Input", "AGB", "5arcmin", "Simulated",
+  "simulation_results_where_igbp6to10or16gl_every_year_2001_2020_5arcmin_AGBunit_kg_ha_n1000.tif"
+) |>
+  rast()
+
+# Use 2020 CV layer
+r_agb_cv_2020 <- r_agb_cv_all[["agb_cv_2020"]]
+
+# HYDE grazing fraction
+r_fraction_gl <- here(
+  "Data", "Input", "HYDE", "HYDE3.3", "output",
+  "r_fraction_hyde_grazing_lands_masked_to_MODIS_IGBP_areas_0toNA.tif"
+) |>
+  rast()
+
+r_fraction_gl[r_fraction_gl > 1] <- 1
+r_fraction_gl <- classify(r_fraction_gl, cbind(0, NA))
+
+# FCR raster, kg DM / kg protein
+r_fcr <- here(
+  "Data", "Input", "fromKajsa",
+  "FCR_totalFeedDivTotalProtoutput.tif"
+) |>
+  rast()
+
+# Align rasters to AGB grid
+r_agb_cv_2020 <- resample(r_agb_cv_2020, r_agb_2020_kg_ha, method = "bilinear")
+r_fraction_gl <- resample(r_fraction_gl, r_agb_2020_kg_ha, method = "near")
+r_fcr <- resample(r_fcr, r_agb_2020_kg_ha, method = "near")
+
+# SD of AGB, kg DM / ha
+r_agb_sd_kg_ha <- r_agb_cv_2020 * r_agb_2020_kg_ha
+
+# Lower and upper AGB, kg DM / ha
+r_agb_lower_kg_ha <- r_agb_2020_kg_ha - r_agb_sd_kg_ha
+r_agb_upper_kg_ha <- r_agb_2020_kg_ha + r_agb_sd_kg_ha
+
+# Avoid negative lower bound
+r_agb_lower_kg_ha <- ifel(r_agb_lower_kg_ha < 0, 0, r_agb_lower_kg_ha)
+
+# Cell area
+r_cell_ha <- cellSize(r_agb_2020_kg_ha, unit = "ha")
+
+# Per-pixel AGB lower/mean/upper, kg DM / pixel
+r_agb_mean_kg_perpix <-
+  r_agb_2020_kg_ha *
+  r_cell_ha *
+  r_fraction_gl
+
+r_agb_lower_kg_perpix <-
+  r_agb_lower_kg_ha *
+  r_cell_ha *
+  r_fraction_gl
+
+r_agb_upper_kg_perpix <-
+  r_agb_upper_kg_ha *
+  r_cell_ha *
+  r_fraction_gl
+
+# Global AGB, Pg DM
+agb_mean_pg  <- global(r_agb_mean_kg_perpix,  "sum", na.rm = TRUE)[[1]] / 1e12
+agb_lower_pg <- global(r_agb_lower_kg_perpix, "sum", na.rm = TRUE)[[1]] / 1e12
+agb_upper_pg <- global(r_agb_upper_kg_perpix, "sum", na.rm = TRUE)[[1]] / 1e12
+
+livestockProt_digestibility <- 94.33333
+livestock_digest_mult <- livestockProt_digestibility / 100
+
+# Protein, kg protein / ha
+r_prot_mean_raw_kg_ha  <- r_agb_2020_kg_ha  / r_fcr
+r_prot_lower_raw_kg_ha <- r_agb_lower_kg_ha / r_fcr
+r_prot_upper_raw_kg_ha <- r_agb_upper_kg_ha / r_fcr
+
+# Digestible protein, kg / ha
+r_prot_mean_digest_kg_ha  <- r_prot_mean_raw_kg_ha  * livestock_digest_mult
+r_prot_lower_digest_kg_ha <- r_prot_lower_raw_kg_ha * livestock_digest_mult
+r_prot_upper_digest_kg_ha <- r_prot_upper_raw_kg_ha * livestock_digest_mult
+
+# Per-pixel digestible protein, kg / pixel
+r_prot_mean_digest_kg_perpix <-
+  r_prot_mean_digest_kg_ha *
+  r_cell_ha *
+  r_fraction_gl
+
+r_prot_lower_digest_kg_perpix <-
+  r_prot_lower_digest_kg_ha *
+  r_cell_ha *
+  r_fraction_gl
+
+r_prot_upper_digest_kg_perpix <-
+  r_prot_upper_digest_kg_ha *
+  r_cell_ha *
+  r_fraction_gl
+
+# Global digestible protein, MMT
+prot_mean_mmt <-
+  global(r_prot_mean_digest_kg_perpix, "sum", na.rm = TRUE)[[1]] / 1e9
+
+prot_lower_mmt <-
+  global(r_prot_lower_digest_kg_perpix, "sum", na.rm = TRUE)[[1]] / 1e9
+
+prot_upper_mmt <-
+  global(r_prot_upper_digest_kg_perpix, "sum", na.rm = TRUE)[[1]] / 1e9
+
+cat("\n=== AGB and digestible protein lower/upper bounds ===\n")
+
+cat(sprintf(
+  "Global AGB mean:        %.3f Pg DM\n",
+  agb_mean_pg
+))
+cat(sprintf(
+  "Global AGB lower bound: %.3f Pg DM\n",
+  agb_lower_pg
+))
+cat(sprintf(
+  "Global AGB upper bound: %.3f Pg DM\n",
+  agb_upper_pg
+))
+
+cat("\n")
+
+cat(sprintf(
+  "Global AGB-based digestible protein mean:        %.3f MMT\n",
+  prot_mean_mmt
+))
+cat(sprintf(
+  "Global AGB-based digestible protein lower bound: %.3f MMT\n",
+  prot_lower_mmt
+))
+cat(sprintf(
+  "Global AGB-based digestible protein upper bound: %.3f MMT\n",
+  prot_upper_mmt
+))
+
+cat("====================================================\n")
+
+```

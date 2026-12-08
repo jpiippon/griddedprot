@@ -1,0 +1,334 @@
+
+FCR comparison
+
+# Current one - country wise for 2000
+
+Data from kajsa
+
+```{r}
+fcr_country <- 
+  read_excel(here("Data", "Input", "fromKajsa", "FCRs_bycountry.xlsx")) %>% 
+  filter(Region != is.na(Region))
+
+
+fcr_country <- fcr_country %>%
+  mutate(FAO_from_countrynamme = countrycode(.$Country, origin = "country.name",  destination = "fao"))
+
+# Regional medians
+fcr_regional_medians <- 
+  fcr_country %>% 
+  group_by(Region) %>% 
+  summarise(FCR_reg_median = median(FCR_totalFeedDivTotalProtoutput, na.rm = T))
+
+fcr_regional_medians # almost sensible -- what to do with russian?
+
+
+# Clean data and convert NA and 0 to regional median values
+fcr_country_clean <- fcr_country %>% 
+  dplyr::select(Country, FAO_from_countrynamme, Region, FCR_totalFeedDivTotalProtoutput)
+
+
+# Liitä alueelliset mediaaniarvot alkuperäiseen tietokehykseen
+fcr_country_clean <- fcr_country_clean %>% 
+  left_join(fcr_regional_medians, by = "Region")
+
+
+# Replace NA and zero values with the regional median value
+fcr_country_clean <- fcr_country_clean %>% 
+  mutate(
+    FCR_kgDMperkgProtein = case_when(
+      is.na(FCR_totalFeedDivTotalProtoutput) ~ FCR_reg_median,  # Replace NA with regional median
+      FCR_totalFeedDivTotalProtoutput == 0 ~ FCR_reg_median,   # Replace zeros with regional median
+      .default = FCR_totalFeedDivTotalProtoutput)  # Otherwise, keep the original value
+  )
+
+fcr_country_clean$FCR_kgDMperkgProtein %>% summary()
+
+
+
+######################################################## combine with geometries
+adm_10m_fao_id_simple_combined_with_fcr <-
+  fcr_country_clean %>%
+  left_join(adm10_simple_faoadded, .,
+             by = c("FAO_ID" = "FAO_from_countrynamme"))
+
+
+
+
+# Fill missing countries. If a FCR value of a country is missing, fill it with region median FCR value
+# Update the 'Region' column based on the conditions for 'REGION_UN'
+adm_10m_fao_id_simple_combined_with_fcr <- adm_10m_fao_id_simple_combined_with_fcr %>%
+  mutate(
+    Region = case_when(
+      is.na(Region) & REGION_UN == "Asia" ~ "EASA",  # East and Southeast Asia
+      is.na(Region) & REGION_UN == "Americas" ~ "LAM",  # Latin America and the Caribbean
+      is.na(Region) & REGION_UN == "Africa" ~ "SSA",  # Sub-Saharan Africa
+      is.na(Region) & REGION_UN == "Europe" ~ "EUR",  # Western Europe
+      is.na(Region) & REGION_UN == "Oceania" ~ "OCE",  # Oceania
+      .default =  Region  # Otherwise, keep the original value
+    )
+  )
+
+
+
+# Sitten liitetään fcr_regional_medians uudelleen
+adm_10m_fao_id_simple_combined_with_fcr <- 
+  adm_10m_fao_id_simple_combined_with_fcr %>%
+  left_join(fcr_regional_medians, by = "Region", suffix = c(".x", ""))
+
+
+# Lopuksi täytetään puuttuvat FCR_kgDMperkgProtein arvot
+adm_10m_fao_id_simple_combined_with_fcr <- 
+  adm_10m_fao_id_simple_combined_with_fcr %>%
+  mutate(
+    FCR_kgDMperkgProtein = case_when(
+      is.na(FCR_kgDMperkgProtein) ~ FCR_reg_median,
+      .default =  FCR_kgDMperkgProtein
+    )
+  )
+
+
+################################################################# rasterize
+r_fcr <- 
+  rasterize(adm_10m_fao_id_simple_combined_with_fcr,
+            template_rast_5arcmin,
+            field = "FCR_kgDMperkgProtein")
+plot(r_fcr, main = "FCR for each country. Unit: kgDM/kgProtein")
+
+```
+
+# FCR by country, Herrero only
+
+```{r}
+#------------------------------------------------ FCR created in livestock_fcr.R
+# Next we convert AGB to protein using the following FCR values Herrero et al. (2013) ------------------------------------------------ katso vaihe vaiheelta että on niitä arvoja joita dataframessa on
+fcr_complete <-
+  read.csv(here("Vilma_fcr_repo", "livestock_fcr_repo", "Outputs",
+# "fcr_grazing_by_animalspecies_bycountry_HerreroMekonnen.csv")) %>%
+            "fcr_grazing_by_animalspecies_bycountry_HerreroOnly.csv")) %>% ####################################### !!!!!!! Fix with Kajsa
+  as_tibble()
+
+
+  ## combine with fao geometries and select production system = Grazing, and drop SG milk
+adm_10m_fao_id_simple_combined_with_fcr <-
+  fcr_complete %>%
+ # filter(prod_sys_2 == "Grazing", Animal.category != "Sg milk") %>%
+ # left_join(adm_10m_fao_id_simple, ., by = c("FAO_ID" = "Area.Code"))
+  left_join(adm10_simple_faoadded, .,
+             by = c("SOVEREIGNT" = "AreaName"))
+            #  by = c("FAO_ID" = "Area.Code")) # no South Sudan in fcr_complete
+
+
+
+# #------------------ Create FCR raster for spesific Animal.Category with function
+f_FCR_raster <- function(animalcategory) {
+
+  ## create reclassification matrix
+  rcl_mat_countries_to_fcr <-
+  adm_10m_fao_id_simple_combined_with_fcr %>%
+  filter(Animal.category == animalcategory) %>%
+  dplyr::select(FAO_ID, FCR_herrero) %>% # was FCR_uniform_median
+  st_drop_geometry() %>%
+  as.matrix(., ncol = 2)
+
+
+  ## classify. Creates a raster that shows FCR for different countries
+  r_fcr_in_f  <- cntry_raster %>% # in_f refers that in function -- not global var
+    classify(rcl_mat_countries_to_fcr,
+             others =  # ----------------------------------------------------------------------- tämä tekee väärän jutun, luulen
+               fcr_complete %>% filter(Animal.category == animalcategory) %>%
+               pull(FCR_herrero) %>% mean()) # fill others with mean value # was FCR_uniform_median
+
+  names(r_fcr_in_f) <- paste0(animalcategory, "_FCR")
+
+return(r_fcr_in_f)
+}
+
+
+f_FCR_raster("Dairy cattle") |> plot() # test - no vals for USA --> could be filled with regional medians
+
+
+# create average FCR raster based on mean of simulated FCRs of beef, cattle and sheepgoats
+fcr_average <-
+mean(
+  f_FCR_raster("Dairy cattle"),
+  f_FCR_raster("Beef cattle"),
+  f_FCR_raster("Sg meat")
+)
+names(fcr_average) <- "fcr_average"
+
+#  ## create fcr raster
+r_fcr_herrero <- c(
+  f_FCR_raster("Dairy cattle"),
+  f_FCR_raster("Beef cattle"),
+  f_FCR_raster("Sg meat")
+ # fcr_average
+)
+names(r_fcr_herrero) <- c("fcr_dairy", "fcr_beef", "fcr_sheep_and_goat_meat")
+# 
+# 
+plot(r_fcr_herrero) # --- possible to select the best animal for each region
+
+
+```
+
+# FCR estimated using CC approach
+
+atm only for beef
+
+```{r}
+FCR_own_beef <- r_agb_2020_in_hyde_gl_kg_ha / r_cc_beef_protein_kg_ha
+
+plot(FCR_own_beef, main = "FCR own beef") # 100 - 200 so very low but in the range --> big picture remains the same
+
+```
+
+# Future FCR
+
+Data from fig 7 of  https://edepot.wur.nl/261947
+
+```{r}
+# beef future FCR
+library(readr)
+fcr_future_beef <- 
+  read_csv2(here("Data", "Input", "other",
+                "Beef_future_FCR_from_figure.csv"))
+
+fcr_future_dairy <- 
+  read_csv2(here("Data", "Input", "other",
+                "Dairy_future_FCR_from_figure.csv"))
+
+
+# select Year %in% 2000,2010,2020
+fcr_future_beef <- fcr_future_beef %>% 
+  filter(Year %in% c(2000,2010,2020)) # only 2010 and 2020
+
+# fcr_future_beef
+# # A tibble: 20 × 3
+#    Region             Year    FCR
+#    <chr>             <dbl>  <dbl>
+#  1 Europe             2010 0.101 
+#  2 Europe             2020 0.102 
+#  4 MidEastNorthAfr    2020 0.0977
+#  5 NorthAmerica       2010 0.0902
+
+# Pivot wider and rename 2010 = Y2010 etc
+fcr_future_beef_wide <- fcr_future_beef %>% 
+  pivot_wider(names_from = Year, values_from = FCR) |> 
+  rename(FCR_Y2010 = `2010`, FCR_Y2020 = `2020`) |> 
+  mutate(kk = (FCR_Y2020 - FCR_Y2010)/(1-0) ) |> 
+  # slope (y2-y1)/(x2-x1), meaning that between one time step,
+  # (10 years) the FCR increases by kk 
+
+  # interpolate value for year 2000 using the slope kk
+  # FCR_Y2000 = FCR_Y2010 - kk
+  mutate(FCR_Y2000 = FCR_Y2010 - kk) |>
+  
+  # Then calculate the percentage change in FCR between 2000 and 2020
+  mutate(FCR_perc_changeBeef = (FCR_Y2020 - FCR_Y2000) / FCR_Y2000)
+
+fcr_future_beef_wide
+
+# same for dairy (it already has year 2000 there)
+fcr_future_dairy_wide <- fcr_future_dairy %>%
+   filter(Year %in% c(2000,2020)) |> 
+  pivot_wider(names_from = Year, values_from = FCR) |> 
+  rename(FCR_Y2000 = `2000`,
+         FCR_Y2020 = `2020`) |> 
+  mutate(FCR_perc_changeDairy = (FCR_Y2020 - FCR_Y2000) / FCR_Y2000)
+
+
+
+fcr_future_dairy_wide
+
+
+
+############################# Average FCR increase
+fcr_average_improvement <- 
+  fcr_future_beef_wide %>% 
+  dplyr::select(Region, FCR_perc_changeBeef) |> # use left_join
+  left_join(fcr_future_dairy_wide %>% 
+              dplyr::select(Region, FCR_perc_changeDairy), by = "Region") |> 
+   # calculate average of beef and dairy, ignoring NA values
+  rowwise() %>% 
+  mutate(FCR_perc_change = mean(c_across(c(FCR_perc_changeBeef, FCR_perc_changeDairy)), na.rm = TRUE)) %>%
+  ungroup()
+
+
+fcr_average_improvement
+
+
+
+################################################ rasterize
+alueiden_vastaavuudet_future_fcr <- list(
+  "Europe" = "Western Europe", # WE kattaa Länsi-Euroopan
+  "MidEastNorthAfr" = "Middle East", # NENA kattaa Lähi-Idän ja Pohjois-Afrikan
+  "NorthAmerica" = "North America", # NAM kattaa Pohjois-Amerikan
+  "FormerSovietUnion" = "Eastern Europe and Central Asia", # EE kattaa Itä-Euroopan ja Keski-Aasian
+  "Oceania" = "Australia and Oceania", # OCE kattaa Australian ja Oseanian
+  "EasternAsia" = "Eastern Asia", # ESEA kattaa Itä- ja Kaakkois-Aasian
+  "LatinAmericaCarib" = "Latin America", # LAC kattaa Latinalaisen Amerikan ja Karibian
+  "SouthEastAsia" = "Southeastern Asia", # ESEA kattaa Itä- ja Kaakkois-Aasian
+  "SubSaharanAfr" = "Middle and South Africa", # SSA kattaa Saharan eteläpuolisen Afrikan
+  "SouthAsia" = "Indian Subcontinent" # SA kattaa Etelä-Aasian
+)
+
+
+# Lisää uusi Region_new sarake fcr_average_improvement dataan
+fcr_average_improvement <- fcr_average_improvement %>%
+  mutate(Region_new = alueiden_vastaavuudet_future_fcr[Region]) |> 
+  dplyr::select(Region_new, FCR_perc_change) |> 
+  # unlist region new
+  mutate(Region_new = unlist(Region_new))
+
+# Oletetaan että reg_wgs data sisältää geometrioita ja Region_new sarakkeen
+# Yhdistetään fcr_average_improvement reg_wgs dataan
+reg_wgs_future_fcr <- reg_wgs %>%
+  left_join(fcr_average_improvement, by = "Region_new")
+
+# Fill missing values with 0 using tidyverse
+reg_wgs_future_fcr <- reg_wgs_future_fcr %>% 
+  mutate(FCR_perc_change = ifelse(is.na(FCR_perc_change), 0, FCR_perc_change))
+
+reg_wgs_future_fcr
+
+# rasterize
+reg_wgs_future_fcr_vect <-  vect(as(reg_wgs_future_fcr, "Spatial"))
+
+
+#  rasterisointi
+r_future_fcr <- 
+  rasterize(reg_wgs_future_fcr_vect, 
+            template_rast_5arcmin,
+            field = "FCR_perc_change")
+
+plot(r_future_fcr)
+
+
+
+
+# CALCULATE FCR POTENTIAL 2020
+# Jos tehokkuus kasvaa esim 20%, se tarkoittaa että FCR pienenee 20%
+# Eli FCR potential 2020 = FCR_original * (1 - fcr_average_improvement)
+
+# Original FCR in 2000 is r_fcr
+FCR_simplified_average_2020 <- 
+  r_fcr * (1 - r_future_fcr)
+
+mean(values(FCR_simplified_average_2020), na.rm=T) # 188
+median(values(FCR_simplified_average_2020), na.rm=T) # 153
+
+# plot(r_fcr)
+# plot(FCR_simplified_average_2020)
+# summary(r_fcr)
+# summary(FCR_simplified_average_2020)
+
+r_protein_kg_perpix_future_FCRs_in_2020 <-
+  r_agb_kg_perpix / FCR_simplified_average_2020
+
+# Global sums
+global(r_protein_kg_perpix_future_FCRs_in_2020, "sum", na.rm = T)/1e9 # 11.8
+
+
+```
+
