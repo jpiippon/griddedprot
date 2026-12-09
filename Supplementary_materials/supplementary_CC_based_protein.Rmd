@@ -1,0 +1,604 @@
+---
+title: "Vertaillaan protein per ha"
+author: "JP"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+
+
+# Get dressing percentages from GLEAM v3
+https://view.officeapps.live.com/op/view.aspx?src=https%3A%2F%2Fwww.fao.org%2Ffileadmin%2Fuser_upload%2Fgleam%2Fdocs%2FGLEAM_3.0_Supplement_S1.xlsx&wdOrigin=BROWSELINK
+
+Regions: NA (North America), RUS (Russian Federation), WE (Western Europe), EE (Eastern Europe), NENA (Near East and North Africa), ESEA (East and Southeast Asia), OCE (Oceania), SA (South Asia), LAC (Latin America and the Caribbean) and SSA (Sub-Saharan Africa)
+
+```{r}
+
+# Creating a tibble with the provided data
+dressing_percentages <- tibble(
+  Category = c("Dairy cattle", "Dairy cattle", "Dairy cattle", 
+               "Beef cattle", "Beef cattle", "Beef cattle", 
+               "Buffaloes", "Buffaloes", "Buffaloes"),
+  Type = c("Adult and replacement female", "Adult and replacement male", "Surplus female and male", 
+           "Adult and replacement female", "Adult and replacement male", "Surplus female and male",
+           "Adult and replacement female", "Adult and replacement male", "Surplus female and male"),
+  NAM = c(50, 50, 52, 55, 55, 60, 49, 50, 55),
+  RUS = c(50, 50, 52, 55, 55, 60, 49, 50, 55),
+  WE = c(50, 50, 52, 55, 55, 60, 49, 50, 55),
+  EE = c(50, 50, 52, 55, 55, 60, 49, 50, 55),
+  NENA = c(48, 48, 50, 50, 50, 55, 49, 50, 55),
+  ESEA = c(50, 50, 55, 50, 50, 55, 49, 50, 55),
+  OCE = c(50, 50, 52, 50, 50, 55, 49, 50, 55),
+  SA = c(50, 50, 55, 50, 50, 55, 49, 50, 55),
+  LAC = c(50, 50, 52, 50, 50, 55, 49, 50, 55),
+  SSA = c(47, 47, 47, 47, 47, 47, 49, 50, 55)
+)
+
+dressing_percentages
+
+# select only Adult and replacement female rows
+dressing_percentages <- dressing_percentages %>%
+  filter(Type == "Adult and replacement female",
+         Category != "Buffaloes") |> 
+  dplyr::select(-Type)
+dressing_percentages
+
+
+
+
+
+# ---------------------------------------------------------------------
+# Combine with reg_wgs values
+reg_wgs$Region_new
+
+# Määritellään alueiden vastaavuudet reg_wgs ja dressing_percentages välillä
+alueiden_vastaavuudet <- list(
+  "Australia and Oceania" = "OCE",
+  "Central America" = "LAC", # LAC kattaa laajemmin keski-Amerikan
+  "Eastern Asia" = "ESEA", # ESEA kattaa Itä- ja Kaakkois-Aasian
+  "Eastern Europe and Central Asia" = "EE", # EE kattaa itä-Euroopan ja voisi olettaa kattavaksi myös keski-Aasian
+  "Ice" = NA, # Ei vastaavuutta, asetetaan NA
+  "Indian Subcontinent" = "SA", # SA kattaa Etelä-Aasian
+  "Latin America" = "LAC", # LAC kattaa Latinalaisen Amerikan
+  "Middle East" = "NENA", # NENA kattaa Lähi-Idän ja Pohjois-Afrikan
+  "Middle and South Africa" = "SSA", # SSA kattaa Saharan eteläpuolisen Afrikan
+  "North Africa" = "NENA", # NENA kattaa Lähi-Idän ja Pohjois-Afrikan
+  "North America" = "NAM", # NAM kattaa Pohjois-Amerikan
+  "Southeastern Asia" = "ESEA", # ESEA kattaa Itä- ja Kaakkois-Aasian
+  "Western Europe" = "WE" # WE kattaa Länsi-Euroopan
+)
+
+
+
+
+# Ensin määritellään maitokarjan ja nautakarjan teurastusprosentit
+dairy_percentages <- c(
+  "Australia and Oceania" = 50,
+  "Central America" = 50, 
+  "Eastern Asia" = 50,
+  "Eastern Europe and Central Asia" = 50,
+  "Ice" = NA, 
+  "Indian Subcontinent" = 50,
+  "Latin America" = 50,
+  "Middle East" = 50,
+  "Middle and South Africa" = 47,
+  "North Africa" = 48,
+  "North America" = 50,
+  "Southeastern Asia" = 50,
+  "Western Europe" = 50
+)
+
+beef_percentages <- c(
+  "Australia and Oceania" = 55,
+  "Central America" = 55, 
+  "Eastern Asia" = 55,
+  "Eastern Europe and Central Asia" = 55,
+  "Ice" = NA, 
+  "Indian Subcontinent" = 50,
+  "Latin America" = 50,
+  "Middle East" = 55,
+  "Middle and South Africa" = 47,
+  "North Africa" = 50,
+  "North America" = 55,
+  "Southeastern Asia" = 50,
+  "Western Europe" = 55
+)
+
+# Yhdistetään teurastusprosentit reg_wgs-objektiin käyttäen `mutate`-funktiota
+reg_wgs_dressing <- reg_wgs %>%
+  mutate(
+    dresspercDairy = dairy_percentages[Region_new] / 100,
+    dresspercBeef = beef_percentages[Region_new] / 100
+  )
+
+# Tulostetaan lopullinen tietorakenne nähdäksemme uudet sarakkeet
+reg_wgs_dressing |> st_drop_geometry() # näyttää ookoolta
+
+```
+
+# rasteroidaan reg_wgs_dressing 
+
+
+```{r}
+reg_wgs_dressing_vect <-  vect(as(reg_wgs_dressing, "Spatial"))
+
+
+#  rasterisointi
+r_dresspercDairy <- rasterize(reg_wgs_dressing_vect, template_rast_5arcmin, "dresspercDairy")
+r_dresspercBeef <- rasterize(reg_wgs_dressing_vect, template_rast_5arcmin, "dresspercBeef")
+
+
+plot(c(r_dresspercDairy, r_dresspercBeef)) # 5 arcmin
+
+
+```
+# Luuton liha
+
+- Käytetään Kajsan käyttämiä carcass weight to boneless meat
+
+"We used standard conversion factors to convert slaughter weights to bone-free meat. Specifically, we used a conversion factor of 0.70 for dairy cattle and beef cattle and 0.66 for sheep and goats."
+
+```{r}
+r_boneless_meat_beef <- r_dresspercBeef * 0.7
+
+```
+
+
+# Rasteri lihan proteiinipitoisuuksista - vain proteiinipitoisuus FAOSTAT, ei juuri mitään itse laskettua
+
+```{r}
+faoid_and_protein_fraction  <-
+  fbs_animals_wide_filled %>%
+  filter(Item == "Bovine Meat") %>% # Bovine meat instead o meat
+  dplyr::select(Area.Code, protein_fraction)
+
+## create reclassification matrix
+rcl_mat_countries_to_protein_fraction <-
+  matrix(c(
+    faoid_and_protein_fraction$Area.Code,
+    faoid_and_protein_fraction$protein_fraction),
+    ncol = 2)
+
+
+## create raster where fao id has been replaced with protein_fraction
+r_protein_fraction_Meat_from_FAOtables  <-
+  cntry_raster %>%
+  classify(rcl_mat_countries_to_protein_fraction,
+           others =
+             (fbs_animals_wide_filled %>%
+                filter(Area == "World", Item == "Bovine Meat") %>%
+                pull(protein_fraction)))# use global averages for missing countries
+
+names(r_protein_fraction_Meat_from_FAOtables) <- "protein_fraction_BovMeat"
+
+summary(r_protein_fraction_Meat_from_FAOtables) # 0.15 on average
+plot(r_protein_fraction_Meat_from_FAOtables, main = "protein fraction from FAO - it is probably protein in carcass!")
+
+
+
+```
+
+# AGB to CC and to kilograms and protein
+
+```{r}
+##############  data from protein from agb script
+r_fraction_gl <- 
+  here("Data", "Input", "HYDE", "HYDE3.3", "output", # NO Corn Belt
+       "r_fraction_hyde_grazing_lands_masked_to_MODIS_IGBP_areas_0toNA.tif") %>%   #### changed  was HYDE area only
+  rast() # if value > 1 it should be just 1
+plot(r_fraction_gl, main = "fraction of grazing lands in this study (HYDE-MODIS integration)")
+
+
+r_fraction_gl[r_fraction_gl >1] <- 1
+r_fraction_gl_0toNA <- classify(r_fraction_gl, cbind(0,NA))
+r_fraction_gl_NAto0 <- classify(r_fraction_gl, cbind(NA,0))
+
+r_agb_2020_in_hyde_gl_kg_ha <-
+  here("Data", "Input", "AGB", "5arcmin", "Simulated",
+       "AGB2020_withIGPB6to10or16_in_hydeareas_kg_ha_5arcmin.tif") %>% 
+  rast()
+
+ ## AGB per pixel without any cropland mask. present result kg km2 but this is for global sums
+r_agb_kg_perpix <-
+  r_agb_2020_in_hyde_gl_kg_ha *
+  cellSize(r_agb_2020_in_hyde_gl_kg_ha, unit = "ha") *
+  r_fraction_gl
+############## 
+
+
+
+library(truncnorm)
+intake_forage <- median(rtruncnorm(1000, a=0.018, b=0.040, mean = 0.020)) * 365 * 455 # from https://github.com/jpiippon/cc_rsd_repo/blob/main/simulation.Rmd
+intake_forage # AU eats about 4800 kg of feed (DM) per year
+
+
+# ---------------------------------------------------------- CC in animal units perpix
+cc_2020_au_perpix <- r_agb_kg_perpix / intake_forage
+
+# ---------------------------------------------------------- convert to kg per pixel
+cc_2020_kg_perpix <- cc_2020_au_perpix * 455
+
+# ---------------------------------------------------------- convert to carcass weight
+# beef
+cc_2020_kg_perpix_carcass_beef <- cc_2020_kg_perpix * r_dresspercBeef
+
+
+# ---------------------------------------------------------- convert to boneless meat
+# beef
+cc_2020_kg_perpix_boneless_meat_beef <- cc_2020_kg_perpix * r_dresspercBeef * 0.7
+
+# ---------------------------------------------------------- convert to protein beef perpix
+# beef
+cc_2020_kg_protein_perpix_beef <- cc_2020_kg_perpix_boneless_meat_beef * 0.21 #r_protein_fraction_Meat_from_FAOtables # should this be 21% instead!
+# maybe more regional variation if
+#cc_2020_kg_protein_perpix_beef <- cc_2020_kg_perpix_carcass_beef * r_protein_fraction_Meat_from_FAOtables 
+
+
+summary(cc_2020_kg_protein_perpix_beef) # 3900 med ja 11000 mean
+
+
+global(cc_2020_kg_protein_perpix_beef, "sum", na.rm = T)/1e9 # 8.59 mmt protein!
+
+
+
+
+
+# ---------------------------------------------------------- convert to per ha
+r_cc_beef_protein_kg_ha <- cc_2020_kg_protein_perpix_beef /
+  (cellSize(cc_2020_kg_protein_perpix_beef, unit = "ha") *
+  r_fraction_gl)
+
+names(r_cc_beef_protein_kg_ha) <- "CC beef protein [kg/ha]"
+
+
+
+# ---------------------------------------------------------- possible to calculate our own FCR for each pixels
+# FCR = how many kg AGB is needed to produce 1kg of protein
+FCR_own_beef <- r_agb_2020_in_hyde_gl_kg_ha / r_cc_beef_protein_kg_ha
+
+plot(FCR_own_beef, main = "FCR own beef") # 131 - 153 
+
+summary(FCR_own_beef) # 111-202
+mean(values(FCR_own_beef),na.rm = T) # 
+median(values(FCR_own_beef),na.rm = T) # 
+```
+
+
+
+
+
+# Vertaillaan proteiinia FCR ja CC avulla määritettynä
+
+Vertaillaan myös ylimalkaisesti PMV lukuja
+
+#edited by reeti: (make cc based prot also digestible)
+
+```{r}
+# FCR perusteinen proteiini per pix
+r_protein_from_AGB_kg_perpix
+
+# FCR perusteinen ruhopaino per pix
+r_carcassWeight_kg_perpix_fcr_based <- r_protein_from_AGB_kg_perpix / r_protein_fraction_Meat_from_FAOtables
+
+
+#digestible cc
+cc_2020_kg_protein_perpix_beef <- cc_2020_kg_protein_perpix_beef * (livestockProt_digestibility / 100)
+r_cc_beef_protein_kg_ha <- r_cc_beef_protein_kg_ha * (livestockProt_digestibility / 100)
+
+# Globaalit arvot
+global(r_protein_from_AGB_kg_perpix, "sum", na.rm=T)/1e9 # 9.7 million metric tons
+global(cc_2020_kg_protein_perpix_beef, "sum", na.rm=T)/1e9 # # 11.9 million metric tons
+
+(global(cc_2020_kg_protein_perpix_beef, "sum", na.rm=T) - global(r_protein_from_AGB_kg_perpix, "sum", na.rm=T))/
+  global(r_protein_from_AGB_kg_perpix, "sum", na.rm=T) # 11% difference
+# Tulkinta:
+# tulokset lähekkäin, 30% ero ei ole kovin suuri
+
+
+
+# ----------------------------------------------------------------PMV yksikköinä
+# (global(r_carcassWeight_kg_perpix_fcr_based*1000, "sum", na.rm=T)/95.81)/1e12 # 0.65e12 PMV yks
+# (global(cc_2020_kg_perpix_carcass_beef*1000, "sum", na.rm=T)/95.81)/1e12 #  0.84e12 PMV yks
+
+
+
+```
+
+# Plotataan
+
+```{r}
+pal_protein_lajolla <- scico(n = 6, palette = "lajolla", begin = 0.15, end = 1, direction = -1) # previously ended 0.85
+
+
+# (plt_animalprotein_FCR_method <- 
+#     create_index_map(r_index = r_protein_from_AGB_kg_ha,
+#                      tocrs = "ESRI:54030",
+#                      index_main_title = "Protein from AGB",
+#                      index_label = "[kg/ha]",
+#                      colorpal = pal_protein_lajolla,
+#                      breakvals = c(0, 1, 5, 10, 25, 50, Inf),
+#                      breaknames = c("<1","1-5", "5-10",
+#                                   "10-25","25-50",  ">50"))) 
+
+(plt_animalprotein_CC_method <- 
+    create_index_map(r_index = r_cc_beef_protein_kg_ha, 
+                     tocrs = "ESRI:54030",
+                     index_main_title = "Beef protein from AGB based on CC --> carcass --> protein",
+                     index_label = "[kg/ha]",
+                     colorpal = pal_protein_lajolla,
+                     breakvals = c(0, 1, 5, 10, 25, 50, Inf),
+                     breaknames = c("<1","1-5", "5-10",
+                                  "10-25","25-50",  ">50"))) 
+# Tulkinta:
+# ovat hyvin samanlaisia!!
+
+
+
+
+# ---------------------------------------------------------------- ero prosenteissa
+
+r_diff_protein <- 100 * (r_cc_beef_protein_kg_ha - r_protein_from_AGB_kg_ha) / r_protein_from_AGB_kg_ha
+
+plt_diff_between_methods <-
+  create_index_map(r_index = r_diff_protein, 
+                   tocrs = "ESRI:54030",
+                   index_main_title = "Difference in protein per ha values in [%]",
+                   index_label = "[%]",
+                   colorpal = scico(n = 6, palette = "roma", begin = 0.15, end = 1, direction = -1),
+                   breakvals = c(-Inf, -50, -25, -20, 20, 25, 50, Inf),
+                   breaknames = c("FCR based method larger <-50%", "-50% to -25%", "-25% to -20%", 
+                                  "-20% to 20%", "20% to 25%", "25% to 50%", ">50% CC based method larger"))
+
+
+plt_diff_between_methods
+
+
+
+
+# ---------------------------------------------------------------- Oma FCR estimaatti
+pal_fcr <-c("#C6DBEF", "#6BAED6", "#4292C6", "#2171B5", "#08519C", "#08306B")
+
+
+(plt_fcr_beef_CC_based <- 
+    create_index_map(r_index =  FCR_own_beef, 
+                     tocrs = "ESRI:54030",
+                     index_main_title = "FCR beef based on CC to protein conversion",
+                     index_label = "[kg AGB / kg protein]",
+                     colorpal = pal_fcr,
+                     breakvals = c(-Inf,100,200, 300,400,500,Inf),
+                     breaknames = c("<100","100-200","200-300","300-400","400-500", ">500"))) 
+
+
+
+# ---------------------------------------------------------------- combine
+plts_prot_dif_fcr_own <- 
+  tmap_arrange(
+ #   plt_animalprotein_FCR_method, 
+    plt_animalprotein_CC_method, plt_diff_between_methods, plt_fcr_beef_CC_based,
+    ncol = 2)
+plts_prot_dif_fcr_own#
+
+#
+tmap_save(plts_prot_dif_fcr_own, filename =  
+            here("Supplementary_materials", "Figures_supplementary", "plts_prot_dif_fcr_own.pdf"))
+
+```
+
+
+
+
+
+#added by reeti: (new plotting)
+
+```{r}
+# Supplementary maps: CC protein, method difference, own FCR estimate
+# New tmap syntax + clean high-res PNG saves
+
+tmap_mode("plot")
+fig_out_dir <- here("Supplementary_materials", "Figures_supplementary", "protein_method_comparison_pngs")
+
+if (!dir.exists(fig_out_dir)) {
+  dir.create(fig_out_dir, recursive = TRUE)
+}
+
+pal_protein_lajolla <- scico(
+  n = 6,
+  palette = "lajolla",
+  begin = 0.15,
+  end = 1,
+  direction = -1
+)
+
+pal_diff_roma <- scico(
+  n = 7,
+  palette = "roma",
+  begin = 0.15,
+  end = 1,
+  direction = -1
+)
+
+pal_fcr <- c(
+  "#C6DBEF",
+  "#6BAED6",
+  "#4292C6",
+  "#2171B5",
+  "#08519C",
+  "#08306B"
+)
+
+
+create_index_map_v4 <- function(
+    r_index,
+    index_label,
+    colorpal,
+    breakvals,
+    breaknames = NULL,
+    tocrs = "ESRI:54030",
+    colorNA = "white",
+    boundary_sf = adm10_simple_faoadded_rob
+) {
+  
+  if (!is.na(tocrs)) {
+    r_index <- terra::project(r_index, tocrs, mask = TRUE)
+  }
+  
+  p <- tm_shape(r_index, raster.downsample = FALSE) +
+    tm_raster(
+      col.scale = tm_scale_intervals(
+        values = colorpal,
+        breaks = breakvals,
+        labels = breaknames,
+        value.na = colorNA
+      ),
+      col.legend = tm_legend(
+        title = index_label,
+        orientation = "horizontal"
+      )
+    ) +
+    tm_shape(boundary_sf) +
+    tm_borders(col = NA, lwd = 0.33) +
+    tm_layout(
+      frame = FALSE,
+      main.title = "",
+      legend.bg.color = "white",
+      legend.outside = TRUE,
+      legend.outside.position = "bottom",
+      legend.title.size = 1,
+      legend.text.size = 1,
+      legend.outside.size = 0.2
+    )
+  
+  return(p)
+}
+
+save_tmap_clean_png <- function(plot_obj, filename,
+                                width = 160, height = 90,
+                                units = "mm", dpi = 450) {
+  tmap_save(
+    plot_obj + tm_layout(main.title = ""),
+    filename = filename,
+    width = width,
+    height = height,
+    units = units,
+    dpi = dpi,
+    bg = "transparent"
+  )
+}
+
+
+# Beef protein from AGB based on CC method
+plt_animalprotein_CC_method <- create_index_map_v4(
+  r_index = r_cc_beef_protein_kg_ha,
+  tocrs = "ESRI:54030",
+  index_label = "Protein yield [kg/ha]",
+  colorpal = pal_protein_lajolla,
+  breakvals = c(0, 1, 5, 10, 25, 50, Inf),
+  breaknames = c("< 1", "1–5", "5–10", "10–25", "25–50", "> 50")
+)
+
+plt_animalprotein_CC_method
+
+save_tmap_clean_png(
+  plt_animalprotein_CC_method,
+  here(fig_out_dir, "beef_protein_from_AGB_CC_method_kg_ha.png")
+)
+
+tmap_save(
+  plt_animalprotein_CC_method + tm_layout(main.title = "", legend.show = FALSE),
+  filename = here(fig_out_dir, "beef_protein_from_AGB_CC_method_kg_ha_clean.png"),
+  width = 160,
+  height = 90,
+  units = "mm",
+  dpi = 450,
+  bg = "transparent"
+)
+
+
+# Difference between CC and FCR methods
+r_diff_protein <- 100 *
+  (r_cc_beef_protein_kg_ha - r_protein_from_AGB_kg_ha) /
+  r_protein_from_AGB_kg_ha
+
+# Clean infinite values
+r_diff_protein <- ifel(is.infinite(r_diff_protein), NA, r_diff_protein)
+
+plt_diff_between_methods <- create_index_map_v4(
+  r_index = r_diff_protein,
+  tocrs = "ESRI:54030",
+  index_label = "Difference [%]",
+  colorpal = pal_diff_roma,
+  breakvals = c(-Inf, -50, -25, -20, 20, 25, 50, Inf),
+  breaknames = c(
+    "FCR larger\n< -50",
+    "-50–-25",
+    "-25–-20",
+    "-20–20",
+    "20–25",
+    "25–50",
+    "CC larger\n> 50"
+  )
+)
+
+plt_diff_between_methods
+
+save_tmap_clean_png(
+  plt_diff_between_methods,
+  here(fig_out_dir, "difference_CC_vs_FCR_protein_pct.png")
+)
+tmap_save(
+  plt_diff_between_methods + tm_layout(main.title = "", legend.show = FALSE),
+  filename = here(fig_out_dir, "difference_CC_vs_FCR_protein_pct_clean.png"),
+  width = 160,
+  height = 90,
+  units = "mm",
+  dpi = 450,
+  bg = "transparent"
+)
+
+
+# # Own FCR estimate based on CC-to-protein conversion
+# plt_fcr_beef_CC_based <- create_index_map_v4(
+#   r_index = FCR_own_beef,
+#   tocrs = "ESRI:54030",
+#   index_label = "FCR [kg AGB / kg protein]",
+#   colorpal = pal_fcr,
+#   breakvals = c(-Inf, 100, 200, 300, 400, 500, Inf),
+#   breaknames = c("< 100", "100–200", "200–300", "300–400", "400–500", "> 500")
+# )
+
+# plt_fcr_beef_CC_based
+
+# save_tmap_clean_png(
+#   plt_fcr_beef_CC_based,
+#   here(fig_out_dir, "FCR_beef_CC_based_kgAGB_per_kgprotein.png")
+# )
+# tmap_save(
+#   plt_fcr_beef_CC_based + tm_layout(main.title = "", legend.show = FALSE),
+#   filename = here(fig_out_dir, "FCR_beef_CC_based_kgAGB_per_kgprotein_clean.png"),
+#   width = 160,
+#   height = 90,
+#   units = "mm",
+#   dpi = 450,
+#   bg = "transparent"
+# )
+
+# # combined figure
+# plts_prot_dif_fcr_own <- tmap_arrange(
+#   plt_animalprotein_CC_method,
+#   plt_diff_between_methods,
+#   plt_fcr_beef_CC_based,
+#   ncol = 2
+# )
+# plts_prot_dif_fcr_own
+# tmap_save(
+#   plts_prot_dif_fcr_own,
+#   filename = here(fig_out_dir, "combined_protein_difference_fcr_maps.png"),
+#   width = 180,
+#   height = 150,
+#   units = "mm",
+#   dpi = 450,
+#   bg = "white"
+# )
+
+```
+

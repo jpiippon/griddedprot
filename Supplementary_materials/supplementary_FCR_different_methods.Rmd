@@ -1,0 +1,776 @@
+# FCR sensitivity
+
+
+
+In addition:
+
+
+# Optimized feed use - (Kajsa's data)
+
+1) calculate FCR for different animal categories by country
+2) fill missing values
+3) evaluate the smallest FCR for each country
+
+
+```{r}
+# get data
+fcr_country <- 
+  read_excel(here("Data", "Input", "fromKajsa", "FCRs_bycountry.xlsx")) %>% 
+  filter(Region != is.na(Region))
+
+fcr_country <- fcr_country %>%
+  mutate(FAO_from_countrynamme = countrycode(.$Country, origin = "country.name",  destination = "fao"))
+
+
+fcr_country_by_species <- fcr_country
+
+
+
+
+# Regional medians for different FCR classes (dairy, meat)
+fcr_regional_medians_by_species <- 
+  fcr_country %>% 
+  group_by(Region) %>% 
+  summarise(FCR_dairy_cattle_reg_median = median(FCR_dairy_cattle, na.rm = T),
+            FCR_beef_cattle_reg_median = median(FCR_beef_cattle, na.rm = T),
+            FCR_small_rum_dairy_reg_median = median(FCR_small_rum_dairy, na.rm = T),
+            FCR_small_rum_meat_reg_median = median(FCR_small_rum_meat, na.rm = T))
+
+fcr_regional_medians_by_species 
+
+
+fcr_regional_medians_by_species <- fcr_regional_medians_by_species %>% 
+  mutate(FCR_dairy_cattle_reg_median = case_when(
+    is.na(FCR_dairy_cattle_reg_median) ~ FCR_dairy_cattle_reg_median[Region == "LAM"],
+    TRUE ~ FCR_dairy_cattle_reg_median),
+    
+        FCR_small_rum_dairy_reg_median = case_when(
+      Region == "NAM" & is.na(FCR_small_rum_dairy_reg_median) ~ FCR_small_rum_dairy_reg_median[Region == "LAM"],
+      Region == "OCE" & is.na(FCR_small_rum_dairy_reg_median) ~ FCR_small_rum_dairy_reg_median[Region == "EASA"],
+      TRUE ~ FCR_small_rum_dairy_reg_median
+    ))
+  
+
+fcr_regional_medians_by_species
+
+# fcr_regional_medians_by_species$Region
+#  [1] "EASA" "EEUR" "EUR"  "LAM"  "MNA"  "NAM"  "OCE"  "RF"   "SAS"  "SSA" 
+
+# Fill NA values from nearest / the most suitable region
+# e.g. when there is no data for "NAM" region in column FCR_dairy_cattle_reg_median, fill it with the value from "LAM" region
+# Lyhenne	Selitys (Englanniksi)	Lähin vastine
+# EASA	East Asia	SAS (South Asia)
+# EEUR	Eastern Europe	EUR (Europe)
+# EUR	Europe	EEUR (Eastern Europe)
+# LAM	Latin America	NAM (North America)
+# MNA	Middle East and North Africa	SSA (Sub-Saharan Africa)
+# NAM	North America	LAM (Latin America)
+# OCE	Oceania	EASA (East Asia)
+# RF	Russian Federation	EEUR (Eastern Europe)
+# SAS	South Asia	EASA (East Asia)
+# SSA	Sub-Saharan Africa	MNA (Middle East and North Africa)
+
+
+
+
+
+# Liitä alueelliset mediaaniarvot alkuperäiseen tietokehykseen
+fcr_country_by_species <- fcr_country_by_species %>% 
+  left_join(fcr_regional_medians_by_species, by = "Region")
+
+
+
+# Replace NA and zero values with the regional median value
+fcr_country_by_species <- fcr_country_by_species %>% 
+  mutate(
+    FCR_dairy_cattle = case_when(
+      is.na(FCR_dairy_cattle) ~ FCR_dairy_cattle_reg_median,  # Replace NA with regional median
+      FCR_dairy_cattle == 0 ~ FCR_dairy_cattle_reg_median,   # Replace zeros with regional median
+      .default = FCR_dairy_cattle),  # Otherwise, keep the original value
+    
+    
+    FCR_beef_cattle = case_when(
+      is.na(FCR_beef_cattle) ~ FCR_beef_cattle_reg_median,
+      FCR_beef_cattle == 0 ~ FCR_beef_cattle_reg_median,
+      .default = FCR_beef_cattle),
+    
+    FCR_small_rum_dairy = case_when(
+      is.na(FCR_small_rum_dairy) ~ FCR_small_rum_dairy_reg_median,
+      FCR_small_rum_dairy == 0 ~ FCR_small_rum_dairy_reg_median,
+      .default = FCR_small_rum_dairy),
+    
+    FCR_small_rum_meat = case_when(
+      is.na(FCR_small_rum_meat) ~ FCR_small_rum_meat_reg_median,
+      FCR_small_rum_meat == 0 ~ FCR_small_rum_meat_reg_median,
+      .default = FCR_small_rum_meat)
+  )
+
+#View(fcr_country_by_species)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+# -------------------------------------------------------------- add geom
+######################################################## combine with geometries
+adm_10m_fao_id_simple_combined_with_fcr_by_species <-
+  fcr_country_by_species %>%
+  left_join(adm10_simple_faoadded, .,
+             by = c("FAO_ID" = "FAO_from_countrynamme"))
+
+
+
+
+# Fill missing countries. If a FCR value of a country is missing, fill it with region median FCR value
+
+# Update the 'Region' column based on the conditions for 'REGION_UN'
+adm_10m_fao_id_simple_combined_with_fcr_by_species <- 
+  adm_10m_fao_id_simple_combined_with_fcr_by_species %>%
+  mutate(
+    Region = case_when(
+      is.na(Region) & REGION_UN == "Asia" ~ "EASA",  # East and Southeast Asia
+      is.na(Region) & REGION_UN == "Americas" ~ "LAM",  # Latin America and the Caribbean
+      is.na(Region) & REGION_UN == "Africa" ~ "SSA",  # Sub-Saharan Africa
+      is.na(Region) & REGION_UN == "Europe" ~ "EUR",  # Western Europe
+      is.na(Region) & REGION_UN == "Oceania" ~ "OCE",  # Oceania
+      .default =  Region  # Otherwise, keep the original value
+    )
+  )
+
+
+
+# Sitten liitetään fcr_regional_medians uudelleen
+adm_10m_fao_id_simple_combined_with_fcr_by_species <- 
+  adm_10m_fao_id_simple_combined_with_fcr_by_species %>%
+  left_join(fcr_regional_medians_by_species, by = "Region", suffix = c(".x", ""))
+
+
+# Lopuksi täytetään puuttuvat FC by species arvot
+adm_10m_fao_id_simple_combined_with_fcr_by_species <- 
+  adm_10m_fao_id_simple_combined_with_fcr_by_species %>%
+    mutate(
+    FCR_dairy_cattle = case_when(
+      is.na(FCR_dairy_cattle) ~ FCR_dairy_cattle_reg_median,  # Replace NA with regional median
+      FCR_dairy_cattle == 0 ~ FCR_dairy_cattle_reg_median,   # Replace zeros with regional median
+      .default = FCR_dairy_cattle),  # Otherwise, keep the original value
+    
+    
+    FCR_beef_cattle = case_when(
+      is.na(FCR_beef_cattle) ~ FCR_beef_cattle_reg_median,
+      FCR_beef_cattle == 0 ~ FCR_beef_cattle_reg_median,
+      .default = FCR_beef_cattle),
+    
+    FCR_small_rum_dairy = case_when(
+      is.na(FCR_small_rum_dairy) ~ FCR_small_rum_dairy_reg_median,
+      FCR_small_rum_dairy == 0 ~ FCR_small_rum_dairy_reg_median,
+      .default = FCR_small_rum_dairy),
+    
+    FCR_small_rum_meat = case_when(
+      is.na(FCR_small_rum_meat) ~ FCR_small_rum_meat_reg_median,
+      FCR_small_rum_meat == 0 ~ FCR_small_rum_meat_reg_median,
+      .default = FCR_small_rum_meat)
+  )
+
+
+# -------------------------------------------------------------- rasterize
+r_fcr_dairy_cattle <- 
+  terra::rasterize(adm_10m_fao_id_simple_combined_with_fcr_by_species,
+            template_rast_5arcmin,
+            field = "FCR_dairy_cattle")
+
+r_fcr_beef_cattle <-
+  terra::rasterize(adm_10m_fao_id_simple_combined_with_fcr_by_species,
+            template_rast_5arcmin,
+            field = "FCR_beef_cattle")
+
+r_fcr_small_rum_dairy <-
+  terra::rasterize(adm_10m_fao_id_simple_combined_with_fcr_by_species,
+            template_rast_5arcmin,
+            field = "FCR_small_rum_dairy")
+
+r_fcr_small_rum_meat <-
+  terra::rasterize(adm_10m_fao_id_simple_combined_with_fcr_by_species,
+            template_rast_5arcmin,
+            field = "FCR_small_rum_meat")
+
+r_fcr_by_species <- c(r_fcr_dairy_cattle, r_fcr_beef_cattle, r_fcr_small_rum_dairy, r_fcr_small_rum_meat)
+
+
+plot(r_fcr_by_species)
+
+# -------------------------------------------------------------- protein production
+r_protein_kg_perpix_free_herd_str <-
+  r_agb_kg_perpix /
+  r_fcr_by_species
+
+global(r_protein_kg_perpix_free_herd_str, "sum", na.rm = T)/1e9
+
+```
+
+# Select the lowest (i.e. most efficient) FCR value for each country
+
+```{r}
+
+adm_10m_fao_id_simple_combined_with_fcr_by_species <- 
+  adm_10m_fao_id_simple_combined_with_fcr_by_species %>%
+  mutate(
+    FCR_min = pmin(FCR_dairy_cattle, FCR_beef_cattle, FCR_small_rum_dairy, FCR_small_rum_meat, na.rm = TRUE), # find min FCRs
+    
+    # if FCR_min is the same as FCR_dairy_cattle, tell that Dairy cattle is the most efficient
+    FCR_min_species = case_when(
+      FCR_min == FCR_dairy_cattle ~ "Dairy Cattle",
+      FCR_min == FCR_beef_cattle ~ "Beef Cattle",
+      FCR_min == FCR_small_rum_dairy ~ "Small Ruminants - Dairy",
+      FCR_min == FCR_small_rum_meat ~ "Small Ruminants - Meat",
+      TRUE ~ NA_character_
+    )
+  )
+
+# Create one more column where value is 999 if FCR_min is dairy or -999 if it is small ruminant dairy
+adm_10m_fao_id_simple_combined_with_fcr_by_species <- 
+  adm_10m_fao_id_simple_combined_with_fcr_by_species %>%
+  mutate(
+    FCR_min_species_binary = case_when(
+      FCR_min_species == "Dairy Cattle" ~ 999,
+      FCR_min_species == "Small Ruminants - Meat" ~ 1,
+      FCR_min_species == "Small Ruminants - Dairy" ~ -999,
+      TRUE ~ NA_real_
+    )
+  )
+
+
+
+# -------------------------------------------------------------- rasterize
+r_fcr_min <- 
+  terra::rasterize(adm_10m_fao_id_simple_combined_with_fcr_by_species,
+            template_rast_5arcmin,
+            field = "FCR_min")
+
+r_fcr_min_species_binary <-
+  terra::rasterize(adm_10m_fao_id_simple_combined_with_fcr_by_species,
+            template_rast_5arcmin,
+            field = "FCR_min_species_binary")
+
+# FCR min is dairy or small ruminant dairy but small ruminant meat in China!
+
+
+# Global mean values 
+global(r_fcr_by_species, "mean", na.rm =T) # dairy 66, beef 560, small dairy 88, small meat 449
+# median
+values(r_fcr_by_species$FCR_dairy_cattle, na.rm =T) %>% median(na.rm = T) # 58
+values(r_fcr_by_species$FCR_beef_cattle, na.rm =T) %>% median(na.rm = T) # 256
+values(r_fcr_by_species$FCR_small_rum_dairy, na.rm =T) %>% median(na.rm = T) # 68
+values(r_fcr_by_species$FCR_small_rum_meat, na.rm =T) %>% median(na.rm = T) # 377
+
+global(r_fcr_min, "mean", na.rm =T) # 60 ---- huge difference!
+values(r_fcr_min, na.rm =T) %>% median(na.rm = T) # 56
+
+
+
+
+
+# Total protein production using these FCR estimates
+r_protein_from_AGB_kg_ha_using_minFCR <-
+  r_agb_2020_in_hyde_gl_kg_ha / r_fcr_min
+
+r_protein_from_AGB_using_minFCR_kg_perpix <- 
+  r_protein_from_AGB_kg_ha_using_minFCR *
+  cellSize(r_protein_from_AGB_kg_ha_using_minFCR, unit = "ha") *
+  r_fraction_gl
+
+global(r_protein_from_AGB_using_minFCR_kg_perpix, "sum", na.rm =T)/1e9 # 38 mmt
+
+
+
+```
+
+# FCR of Mekonnen, Herrero and Mottet
+
+Maybe best just to plot truncated median values for each country
+
+```{r}
+# Mekonnen, Herrero and Mottet
+fcr_mek_her_mot <- 
+  read_csv(here("Vilma_fcr_repo", "livestock_fcr_repo",
+                "Outputs", "fcr_mek_herr_mottet_revision.csv")) #
+
+
+# names(fcr_mek_her_mot)
+#  [1] "AreaName"            
+#  [2] "Area Code"           
+#  [3] "Animal category"     
+#  [4] "FCR_mekon"           
+#  [5] "FCR_mottet"          
+#  [6] "FCR_herrero"         
+#  [7] "fcr_min"             
+#  [8] "fcr_max"             
+#  [9] "fcr_sd"              
+# [10] "fcr_mean"            
+# [11] "FCR_truncated_median"
+# [12] "FCR_uniform_median"  
+# [13] "dif"  
+
+fcr_mek_her_mot <-   fcr_mek_her_mot |> filter(prod_sys_2 == "Grazing") 
+
+fcr_mek_her_mot <- fcr_mek_her_mot %>%
+  mutate(FAO_ID = countrycode(.$AreaName, origin = "country.name",  destination = "fao"))
+
+
+
+# filter out rows where prod sys is overall
+fcr_mek_her_mot <- fcr_mek_her_mot %>%
+  filter(prod_sys_2 != "Overall", prod_sys_2 != "Industrial")
+
+
+
+# Combine with geometries
+adm_10m_with_fcr_mek_her_mot <- 
+  left_join(adm_10m_fao_id_simple_combined_with_fcr_by_species,
+            fcr_mek_her_mot, by = c("FAO_ID" = "FAO_ID"))
+
+#  names(adm_10m_with_fcr_mek_her_mot)
+#  [1] "ADMIN"                            "NAME"                            
+#  [3] "SOVEREIGNT"                       "ISO_A3_EH"                       
+#  [5] "REGION_UN"                        "fao_from_iso3eh"                 
+#  [7] "fao_from_SOVEREIGNT"              "FAO_ID"                          
+#  [9] "ID"                               "Country"                         
+# [11] "Region"                           "FCR_dairy_cattle"                
+# [13] "FCR_beef_cattle"                  "FCR_small_rum_dairy"             
+# [15] "FCR_small_rum_meat"               "FCR_totalFeedDivTotalProtoutput" 
+# [17] "share_dairycows"                  "share_dairyheifers"              
+# [19] "share_meat_bovines"               "share_dairy_sg"                  
+# [21] "share_dairy_recru_sg"             "share_meat_sg"                   
+# [23] "FCR_dairy_cattle_reg_median.x"    "FCR_beef_cattle_reg_median.x"    
+# [25] "FCR_small_rum_dairy_reg_median.x" "FCR_small_rum_meat_reg_median.x" 
+# [27] "FCR_dairy_cattle_reg_median"      "FCR_beef_cattle_reg_median"      
+# [29] "FCR_small_rum_dairy_reg_median"   "FCR_small_rum_meat_reg_median"   
+# [31] "FCR_min"                          "FCR_min_species"                 
+# [33] "FCR_min_species_binary"           "AreaName"                        
+# [35] "Area Code"                        "Animal category"                 
+# [37] "prod_sys_2"                       "FCR_mekon"                       
+# [39] "FCR_herrero"                      "FCR_mottet"                      
+# [41] "fcr_min"                          "fcr_max"                         
+# [43] "fcr_sd"                           "fcr_mean"                        
+# [45] "FCR_truncated_median"             "FCR_uniform_median"              
+# [47] "dif"                              "geom"        
+
+# produces multiple rows for each country but works
+
+
+#glimpse(adm_10m_with_fcr_mek_her_mot)
+
+# country means - no matter what is the animal categories
+# fcr_mek_her_mot_country_means <- 
+#   adm_10m_with_fcr_mek_her_mot |> 
+#   filter(prod_sys_2 == "Grazing") |>
+#   group_by(AreaName) |>
+#   summarise(one_fcr_per_country = mean(fcr_mean, na.rm = T))
+# 
+# r_fcr_mek_her_mot_country_means <-
+#   terra::rasterize(fcr_mek_her_mot_country_means,
+#             template_rast_5arcmin,
+#             field = "one_fcr_per_country")
+
+
+
+# -------------------------------------------------------------- bit wrong angle
+# ------------------------------------------------ FCR with current herd str ----> wrong angle:
+# !! we use this only when we divide amount of AGB to different animals
+
+r_agb_kg_perpix # this is the one we use
+# Example with AGB = 1000 of DM - we distribute 1000kg to different animals as follows
+#  1. Beef cattle eats 1000 * (share_meat_bovines + share_dairyheifers) kg of feed and they can produce 1000 * (share_meat_bovines + share_dairyheifers) / FCR_mekon_beef amount of protein --> same as AGB * ((share_meat_bovines + share_dairyheifers) / FCR_mekon_beef)
+# 2. Dairy cattle: 1000 * share_dairycows / FCR_mekon_dairy
+# 3. Small ruminants meat: 1000 * (share_meat_sg + share_dairy_recru_sg) / FCR_mekon_small_rum_meat
+# 4. Small ruminants milk: 1000 * share_dairy_sg / FCR_mekon_small_rum_dairy
+
+# In total, the amount of protein that animals can produce from 1000kg of DM is
+# 1000 * (share_meat_bovines + share_dairyheifers) / FCR_mekon_beef + 
+# 1000 * share_dairycows / FCR_mekon_dairy + 
+# 1000 * (share_meat_sg + share_dairy_recru_sg) / FCR_mekon_small_rum_meat + 
+# 1000 * share_dairy_sg / FCR_mekon_small_rum_dairy
+
+# This gets a form
+# 1000 * [((share_meat_bovines + share_dairyheifers) / FCR_mekon_beef) +  
+          # (share_dairycows / FCR_mekon_dairy) + 
+          # ((share_meat_sg + share_dairy_recru_sg) / FCR_mekon_small_rum_meat) + 
+          # (share_dairy_sg / FCR_mekon_small_rum_dairy)]
+
+
+
+adm_10m_with_fcr_mek_her_mot <-
+  adm_10m_with_fcr_mek_her_mot %>%
+  mutate(
+    FCR_mekon_Fixherds_multipl = case_when(
+      `Animal category` == "Beef cattle" ~ (share_meat_bovines + share_dairyheifers) / FCR_mekon,
+      `Animal category` == "Dairy cattle" ~ share_dairycows/ FCR_mekon,
+      `Animal category` == "Sg meat" ~ (share_meat_sg + share_dairy_recru_sg)/ FCR_mekon,
+      `Animal category` == "Sg milk" ~ share_dairy_sg/ FCR_mekon,
+      TRUE ~ FCR_mekon  # Palautetaan alkuperäinen FCR_mekon, jos mikään ehto ei täyty
+    )
+  ) |>
+
+  mutate(
+    FCR_mottet_Fixherds_multipl = case_when(
+      `Animal category` == "Beef cattle" ~ (share_meat_bovines + share_dairyheifers)/FCR_mottet,
+      `Animal category` == "Dairy cattle" ~  share_dairycows/FCR_mottet,
+      `Animal category` == "Sg meat" ~  (share_meat_sg + share_dairy_recru_sg)/FCR_mottet,
+      `Animal category` == "Sg milk" ~  share_dairy_sg/FCR_mottet,
+      TRUE ~ FCR_mottet  # Palautetaan alkuperäinen FCR_mottet, jos mikään ehto ei täyty
+    )
+  ) |>
+
+  mutate(
+    FCR_herrero_Fixherds_multipl = case_when(
+      `Animal category` == "Beef cattle" ~ (share_meat_bovines + share_dairyheifers)/FCR_herrero,
+      `Animal category` == "Dairy cattle" ~  share_dairycows/FCR_herrero,
+      `Animal category` == "Sg meat" ~  (share_meat_sg + share_dairy_recru_sg)/FCR_herrero,
+      `Animal category` == "Sg milk" ~  share_dairy_sg/FCR_herrero,
+      TRUE ~ FCR_herrero  # Palautetaan alkuperäinen FCR_herrero, jos mikään ehto ei täyty
+    )
+  )
+
+# Use mutate to convert Inf and NA values of those 3 columns to 0
+adm_10m_with_fcr_mek_her_mot <- 
+  adm_10m_with_fcr_mek_her_mot |>
+  mutate(FCR_mekon_Fixherds_multipl = ifelse(is.infinite(FCR_mekon_Fixherds_multipl) | is.na(FCR_mekon_Fixherds_multipl), 0, FCR_mekon_Fixherds_multipl)) |>
+  mutate(FCR_mottet_Fixherds_multipl = ifelse(is.infinite(FCR_mottet_Fixherds_multipl) | is.na(FCR_mottet_Fixherds_multipl), 0, FCR_mottet_Fixherds_multipl)) |>
+  mutate(FCR_herrero_Fixherds_multipl = ifelse(is.infinite(FCR_herrero_Fixherds_multipl) | is.na(FCR_herrero_Fixherds_multipl), 0, FCR_herrero_Fixherds_multipl))
+
+
+
+test_argentina <- adm_10m_with_fcr_mek_her_mot |> filter(ADMIN == "Argentina") |>
+  dplyr::select('Animal category', share_dairycows:share_meat_sg, FCR_mekon,FCR_mekon_Fixherds_multipl) |> 
+  st_drop_geometry()
+
+test_argentina # Dairy = 0.09631376 / 3.8 # correct # Beef = (0.04819955 +  0.7615666)  / 76.0 # correct
+# So the protein output for Argentina would be (if AGB = 1000 in a pixel)
+1000 * 0.0015662582 + 1000 *0.0008364090 + 1000 * 0.0001056395 + 1000 * 0
+1000 * (0.0015662582 + 0.0008364090 + 0.0001056395 + 0)
+1000 * 0.002508307
+
+1000 * (adm_10m_with_fcr_mek_her_mot |> filter(ADMIN == "Argentina") |>
+          pull(FCR_mekon_Fixherds_multipl) |> sum(na.rm =T)    )
+  
+
+
+# ----------------------------------- rasterize multipliers
+country_multipliers <- adm_10m_with_fcr_mek_her_mot %>%
+  group_by(ADMIN,FAO_ID) %>%
+  summarise(
+    Multiplier_mek = sum(FCR_mekon_Fixherds_multipl, na.rm = T),
+    Multiplier_mot = sum(FCR_mottet_Fixherds_multipl, na.rm = T),
+    Multiplier_her = sum(FCR_herrero_Fixherds_multipl, na.rm = T),
+
+  )
+
+r_mekon_multiplier <- 
+  terra::rasterize(country_multipliers, template_rast_5arcmin, field ="Multiplier_mek")
+
+r_mottet_multiplier <-
+  terra::rasterize(country_multipliers, template_rast_5arcmin, field ="Multiplier_mot")
+
+r_herrero_multiplier <-
+  terra::rasterize(country_multipliers, template_rast_5arcmin, field ="Multiplier_her")
+
+
+
+# ----------------------------------- multiply AGB with FCR multipliers
+r_protein_mekon <- r_agb_kg_perpix * r_mekon_multiplier # note that we must multiply
+r_protein_mottet <- r_agb_kg_perpix * r_mottet_multiplier
+r_protein_herrero <- r_agb_kg_perpix * r_herrero_multiplier
+
+
+
+# ------------------------------------------------------ global sums
+r_protein_3_sources_fixherd <- 
+  c(r_protein_mekon,r_protein_mottet, r_protein_herrero)
+r_protein_3_sources_fixherd_mean <- mean(r_protein_3_sources_fixherd, na.rm = T)
+
+global(r_protein_3_sources_fixherd, "sum", na.rm = T)/1e9 # 5, 11, 5 ???
+global(r_protein_3_sources_fixherd_mean, "sum", na.rm = T)/1e9 # 7 --> correct or not?
+
+
+
+
+
+# ----------------------------------------------- fill missing vals with regional FCRs
+# Calculate regional medians first
+# Regional medians for different FCR classes (dairy, meat)
+
+
+# 
+# 
+# 
+# # Kun aiemmin laskettiin FCR_mekon_current_herdstr ym mediaanit, niistä pitää vielä ottaa mean kullekin maalle
+# adm_10m_with_fcr_mek_her_mot_current_herd <-
+#   adm_10m_with_fcr_mek_her_mot |> 
+#   group_by(Region, AreaName, prod_sys_2) |> 
+#   summarise(
+#     med_fcr_mekon = mean(FCR_mekon_current_herdstr, na.rm = T),
+#     med_fcr_mottet = mean(FCR_mottet_current_herdstr, na.rm = T),
+#     med_fcr_herrero = mean(FCR_herrero_current_herdstr, na.rm = T)
+#   ) 
+# 
+# #View(adm_10m_with_fcr_mek_her_mot_current_herd)
+# 
+# 
+# 
+# # Tämän jälkeen yhdistetään mediaanit alkuperäiseen dataan
+# # Now join the medians back to the main data set to replace NAs
+# adm_10m_with_fcr_mek_her_mot_current_herd <- adm_10m_with_fcr_mek_her_mot %>%
+#   left_join(region_medians_mek_her_mot, by = c("Region", "prod_sys_2")) %>%
+#   mutate(
+#     FCR_mekon_current_herdstr_filled = ifelse(is.na(FCR_mekon_current_herdstr), med_fcr_mekon, FCR_mekon_current_herdstr),
+#     FCR_mottet_current_herdstr_filled = ifelse(is.na(FCR_mottet_current_herdstr), med_fcr_mottet, FCR_mottet_current_herdstr),
+#     FCR_herrero_current_herdstr_filled = ifelse(is.na(FCR_herrero_current_herdstr), med_fcr_herrero, FCR_herrero_current_herdstr)
+#   ) %>%  
+#   select(-c(med_fcr_mekon, med_fcr_mottet, med_fcr_herrero,
+#             FCR_mekon_current_herdstr, FCR_mottet_current_herdstr, FCR_herrero_current_herdstr ))  # Remove the median columns after filling NAs
+# 
+# 
+# 
+# #View(adm_10m_with_fcr_mek_her_mot_current_herd)
+# 
+# 
+# 
+# # ----------------------------------------------------- rasterize
+# # Other's FCRs with fix herd str
+# r_mekonnen_fcr_current_herdstr <- rasterize(adm_10m_with_fcr_mek_her_mot_current_herd, 
+#                                             template_rast_5arcmin, field = "FCR_mekon_current_herdstr_filled")
+# r_mottet_fcr_current_herdstr <- rasterize(adm_10m_with_fcr_mek_her_mot_current_herd, 
+#                                           template_rast_5arcmin, field = "FCR_mottet_current_herdstr_filled")
+# r_herrero_fcr_current_herdstr <- rasterize(adm_10m_with_fcr_mek_her_mot_current_herd, 
+#                                            template_rast_5arcmin, field = "FCR_herrero_current_herdstr_filled")
+
+
+
+
+
+```
+
+
+
+# Plot Optimized FCRs
+
+```{r}
+# pal_fcr <- scico(n = 6, palette = "tokyo", direction = -1)
+# pal_fcr <- scico(n = 6, palette = "roma", begin = 0.6, end = 1.0)
+# pal_fcr <- scico(n = 6, palette = "oslo", begin = 0.3, end = 0.8, direction = -1)
+
+
+# library(RColorBrewer)
+# pal_fcr <- colorRampPalette(brewer.pal(9, "Blues"))(9)
+# "#F7FBFF" "#DEEBF7" "#C6DBEF" "#9ECAE1" "#6BAED6" "#4292C6" "#2171B5" "#08519C" "#08306B"
+pal_fcr <-c("#C6DBEF", "#6BAED6", "#4292C6", "#2171B5", "#08519C", "#08306B")
+
+
+(plt_fcrs_by_species <- 
+    create_index_map(r_index =  r_fcr_by_species, # or mask to the study area?
+                     tocrs = "ESRI:54030",
+                     index_main_title = "",
+                     index_label = "[kg AGB / kg protein]",
+                     colorpal = pal_fcr,
+                     breakvals = c(-Inf,100,200, 300,400,500,Inf),
+                     breaknames = c("<100","100-200","200-300","300-400","400-500", ">500"))) 
+
+
+
+
+
+
+(plt_lowest_fcr <-
+  create_index_map(r_index =  r_fcr_min,
+                   tocrs = "ESRI:54030",
+                   index_main_title = "Most efficient species",
+                   index_label = "FCR [kg AGB / kg protein]",
+                   colorpal = pal_fcr,
+                   breakvals = c(-Inf, 25, 50, 75, 100, 125, Inf),
+                   breaknames = c("<25","25-50","50-75","75-100", "100-125", ">125" )))
+
+
+
+(plt_lowest_fcr_which_species <-
+  create_index_map(r_index =  r_fcr_min_species_binary,
+                   tocrs = "ESRI:54030",
+                   index_main_title = "Most efficient species",
+                   index_label = "FCR [kg AGB / kg protein]",
+                   colorpal = scico(n = 3, palette = "roma", begin = 0, end = 1.0),
+                   #colorpal = c("#ff7f0e", "#9467bd", "#2ca02c"),
+                   breakvals = c(-Inf, 0,10, Inf),
+                   breaknames = c("Small Ruminants - Dairy", "Small Ruminants - Meat"  , "Dairy Cattle")))
+
+
+plt_min_fcr_and_the_species <-
+  tmap_arrange(plt_lowest_fcr, plt_lowest_fcr_which_species)
+
+plt_min_fcr_and_the_species
+
+
+tmap_save(plt_fcrs_by_species, filename = 
+            here("Supplementary_materials", "Figures_supplementary",
+                 "FCR_animal_species.pdf"))
+
+tmap_save(plt_lowest_fcr, filename =
+            here("Supplementary_materials", "Figures_supplementary",
+                 "FCR_lowest_species.pdf"))
+
+```
+
+
+
+
+# Plot FCRs of other studies - truncated normal distribution
+
+Beef
+All animals combined (truncated dist uses all possible data that exist for a country)
+
+```{r}
+adm_10m_with_fcr_mek_her_mot |> names()
+
+# FCR raster
+r_mek_her_mot_grazing_truncated_beef <- 
+  rasterize(adm_10m_with_fcr_mek_her_mot |> 
+              filter(prod_sys_2 == "Grazing", `Animal category` == "Beef cattle"), 
+                                       template_rast_5arcmin, field = "FCR_truncated_median")
+
+median(values(r_mek_her_mot_grazing_truncated_beef), na.rm = TRUE) # 257 median
+mean(values(r_mek_her_mot_grazing_truncated_beef), na.rm = TRUE) # 359
+
+# .. and the protein production
+global(r_agb_kg_perpix/r_mek_her_mot_grazing_truncated_beef, "sum", na.rm = T)/1e9
+
+
+
+# SD raster
+r_mek_her_mot_grazing_beef_sd <- 
+  adm_10m_with_fcr_mek_her_mot %>% 
+  filter(prod_sys_2 == "Grazing", `Animal category` == "Beef cattle") |> 
+  rasterize( template_rast_5arcmin, field = "fcr_sd")
+
+median(values(r_mek_her_mot_grazing_beef_sd), na.rm = TRUE) # 163 --- huge!
+
+# r_mek_her_mot_grazing_dairycattle_sd <- 
+#   adm_10m_with_fcr_mek_her_mot %>% 
+#   filter(prod_sys_2 == "Grazing", `Animal category` == "Dairy cattle") |> 
+#   rasterize( template_rast_5arcmin, field = "fcr_sd")
+# median(values(r_mek_her_mot_grazing_dairycattle_sd), na.rm = TRUE) # 96 --- huge!
+
+
+
+
+# FCR
+(plt_fcrs_mek_mot_her <- 
+    create_index_map(r_index =  r_mek_her_mot_grazing_truncated_beef, # or mask to the study area?
+                     tocrs = "ESRI:54030",
+                     index_main_title = "Median of trucated median FCR beef: Herrero, Mottet, Mekonnen ",
+                     index_label = "[kg AGB / kg protein]",
+                     colorpal = pal_fcr,
+                     breakvals = c(-Inf,100,200, 300,400,500,Inf),
+                     breaknames = c("<100","100-200","200-300","300-400","400-500", ">500"))) 
+
+
+pal_cv <-  scico(n = 6, palette = "nuuk", direction = -1)
+
+
+
+
+################## SD
+# beef
+(plt_fcr_sd_mek_mot_her_beef <-
+  create_index_map(r_index =  r_mek_her_mot_grazing_beef_sd,
+                   tocrs = "ESRI:54030",
+                   index_main_title = " Variations in Herrero, Mottet, Mekonnen data FCR Beef",
+                   index_label = "SD",
+                   colorpal = pal_cv,
+                   breakvals = c(-Inf, 50, 100, 150, 200, 500, Inf),
+                   breaknames = c("<50","50-100","100-150","150-200", "200-500", ">500" ))  )
+
+# dairy
+# (plt_fcr_sd_mek_mot_her_dairy <-
+#   create_index_map(r_index =  r_mek_her_mot_grazing_dairycattle_sd ,
+#                    tocrs = "ESRI:54030",
+#                    index_main_title = " Variations in Herrero, Mottet, Mekonnen data FCR dairy cattle",
+#                    index_label = "SD",
+#                    colorpal = pal_cv,
+#                    breakvals = c(-Inf, 25, 50, 100, 150, 200, Inf),
+#                    breaknames = c("<25","25-50","50-100","100-150", "150-200", ">200" ))  )
+
+
+
+# plot average FCRs and the standard deviations
+
+plts_sd_truncated <- tmap_arrange(plt_fcrs_mek_mot_her, plt_fcr_sd_mek_mot_her_beef) 
+tmap_save(plts_sd_truncated, filename = 
+            here("Supplementary_materials", "Figures_supplementary",
+                 "FCR_truncated_sd.pdf"))
+
+
+
+
+```
+
+# Plot one FCR per country based on all data of Meko, Mottet Herrero
+
+```{r}
+
+fcr2 <- fcr_mek_her_mot <- 
+  read_csv(here("Vilma_fcr_repo", "livestock_fcr_repo",
+                "Outputs", "fcr_grazing_revision_one_fcr_per_country.csv")) 
+
+# Combine with geometries
+fcr2 <- fcr_mek_her_mot %>%
+  mutate(FAO_ID = countrycode(.$AreaName,origin = "country.name",  destination = "fao"))
+
+
+
+
+
+# Combine with geometries
+adm_10m_with_fcr2 <- 
+  left_join(adm_10m_fao_id_simple_combined_with_fcr_by_species,
+            fcr2, by = c("FAO_ID" = "FAO_ID"))
+
+
+#fcr_sd2 and FCR_truncated_median2 important
+r_one_fcr_by_country <-
+  terra::rasterize(adm_10m_with_fcr2, template_rast_5arcmin, field = "FCR_truncated_median2")
+
+median(values(r_one_fcr_by_country), na.rm = TRUE) # 337
+mean(values(r_one_fcr_by_country), na.rm = TRUE) # 361
+
+# FCR average
+(plt_one_fcr_per_country <-
+  create_index_map(r_index =  r_one_fcr_by_country ,
+                   tocrs = "ESRI:54030",
+                   index_main_title = "One average FCR by country: Herrero, Mottet, Mekonnen ",
+                   index_label = "[kg AGB / kg protein]",
+                   colorpal = pal_fcr,
+                   breakvals = c(-Inf, 100, 200, 300, 400, 500, Inf),
+                   breaknames = c("<100","100-200","200-300","300-400","400-500", ">500" ))  )
+
+
+# ... and the protein production
+global(r_agb_kg_perpix/r_one_fcr_by_country, "sum", na.rm = T)/1e9
+
+tmap_save(plt_one_fcr_per_country, filename = 
+            here("Supplementary_materials", "Figures_supplementary",
+                 "FCR_one_per_country.pdf"))
+
+```
+
+
+
+
+
+

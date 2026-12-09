@@ -1,0 +1,189 @@
+---
+title: 'Supplementary: LUC based on SI'
+author: "JP"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+ENERGY PERSPECTIVE.
+Explore how land use changes (LUC) with different suitability indices thresholds.
+Assumption: current cropland area cannot decrease
+
+# Background data from 8.1 rmd
+
+```{r}
+# chunk 1
+r_physical_areas_crops_sum_ha_perpix_NAto0 <- 
+  classify(r_physical_areas_crops_sum_ha_perpix, cbind(NA,0))
+
+# Chunk 2
+r_SIbased_unrestricted_cropland_fraction <-
+  here("Data", "Intermediate_input", "Fraction_of_5arcmin_cell_where_SI_ge_threshold.tif") %>%
+  rast()
+
+r_SIbased_unrestricted_cropland_ha_perpix <-
+  here("Data", "Intermediate_input", "unrestricted_amount_of_cropland_therecouldbe_whenSI_ge_threshold_ha_perpix.tif") %>% 
+  rast()
+
+
+# Chunk 3
+r_SIbased_restricted_max_cropland_fraction <-
+  here("Data", "Intermediate_input", "Fraction_of_cropland_max_when_SI_ge_threshold.tif") %>%
+  rast()
+
+r_SIbased_restricted_max_cropland_fraction_NAto0 <-
+  here("Data", "Intermediate_input", "Fraction_of_cropland_max_when_SI_ge_threshold_NAto0.tif") %>%
+  rast()
+
+r_SIbased_restricted_max_cropland_ha_perpix <-
+  here("Data", "Intermediate_input","max_amount_of_cropland_therecouldbe_whenSIgeThreshold_ha_perpix.tif") %>%
+  rast()
+
+r_SIbased_restricted_max_cropland_ha_perpix_NAto0 <-
+  here("Data", "Intermediate_input",
+       "max_amount_of_cropland_therecouldbe_whenSIgeThreshold_ha_perpix_NAto0.tif") %>%
+  rast()
+
+# Chunk 4.1
+r_potential_cropland_expansion_ha_perpix_positive <- 
+  here("Data", "Intermediate_input", "r_potential_cropland_expansion_ha_perpix_positive.tif") %>%
+  rast()
+
+r_potential_cropland_expansion_croplandmask_ha_perpix_positive <- 
+  here("Data", "Intermediate_input", "r_potential_cropland_expansion_croplandmask_ha_perpix_positive.tif") %>%
+  rast()
+
+r_potential_cropland_expansion_outside_croplands_ha_perpix_positive <- 
+  here("Data", "Intermediate_input", "r_potential_cropland_expansion_outside_croplands_ha_perpix_positive.tif") %>%
+  rast()
+
+r_potential_cropland_expansion_fraction_positive <- 
+  here("Data", "Intermediate_input", "r_potential_cropland_expansion_fraction_positive.tif") %>%
+  rast()
+
+r_potential_cropland_expansion_croplandmask_fraction_positive <- 
+  here("Data", "Intermediate_input", "r_potential_cropland_expansion_croplandmask_fraction_positive.tif") %>%
+  rast()
+
+r_potential_cropland_expansion_outside_croplands_fraction_positive <- 
+  here("Data", "Intermediate_input", "r_potential_cropland_expansion_outside_croplands_fraction_positive.tif") %>%
+  rast()
+
+# Chunk 5.1
+r_cropland_expansion_percent_positive <- 
+  here("Data", "Intermediate_input", "r_cropland_expansion_percent_positive.tif") %>%
+  rast()
+
+r_cropland_expansion_percent_croplandmask_positive <- 
+  here("Data", "Intermediate_input", "r_cropland_expansion_percent_croplandmask_positive.tif") %>%
+  rast()
+
+r_cropland_expansion_percent_outside_croplands_positive <- 
+  here("Data", "Intermediate_input", "r_cropland_expansion_percent_outside_croplands_positive.tif") %>%
+  rast()
+
+# Chunk 6.1
+r_grazingland_reduction_percent_positive <- 
+  here("Data", "Intermediate_input", "r_grazingland_reduction_percent_positive.tif") %>%
+  rast()
+
+r_grazingland_reduction_percent_croplandmask_positive <- 
+  here("Data", "Intermediate_input", "r_grazingland_reduction_percent_croplandmask_positive.tif") %>%
+  rast()
+
+r_grazingland_reduction_percent_outside_croplands_positive <- 
+  here("Data", "Intermediate_input", "r_grazingland_reduction_percent_outside_croplands_positive.tif") %>%
+  rast()
+
+```
+
+
+# Data from regressions: convert from protein to kcal
+
+Selitä, että olisi ehkä parempi tehdä regressiot erikseen energia ~ grass19 + grass20 + grass21
+Oletettavaa kuitenkin että proteiini parempi selitettävä muuttuja.
+Siksi nyt vain muutettu regression tulos energiaksi tämän keskimääräisen globaalin mediaanin avulla
+
+
+
+```{r}
+one_kg_AGBprot_to_kcal_median <-
+  fbs_animals_wide_filled %>% filter(Item == "Meat") %>% pull(one_kg_prot_to_kcal) %>% median()
+
+r_predicted_AGB_based_protein_converted_to_MMkcal <-
+  r_predicted_AGB_based_protein_yield_kg_ha * one_kg_AGBprot_to_kcal_median / 1e6 # ---------------------------------- jatka tästä
+```
+
+
+# Chunk S7
+
+
+```{r}
+  # Explore first how much AGB based protein energy decrease in current gl areas where crops could expand
+################################################################################
+r_energy_fromAGB_decrease_basedOnSI_outside_cl_MMkcal_perpix_positive <-
+  (r_kcal_from_065xAGB_MM_ha$current_herd_str_MMkcal_ha) *
+  cellSize(r_kcal_from_065xAGB_MM_ha$current_herd_str_MMkcal_ha, unit = "ha") *
+  r_potential_cropland_expansion_outside_croplands_fraction_positive # [0,1] as no current cl outside cl
+
+
+# check this
+test1e <- global(r_energy_fromAGB_decrease_basedOnSI_outside_cl_MMkcal_perpix_positive, "sum", na.rm=T)/1e6
+test1e <- round(test1e, 1) # from 22 MM*10e6 kcal to 0 (cannot decrease below zero on grazing lands)
+
+
+# Then the trickier part: how much AGB prot can decrease in curret cropland areas?
+  # jos pikselissä cl ja gl energia tiedossa, vähennys helppo laskea
+  # jos pikselissä cl tiedossa mutta gl perusteinen energia EI tiedossa, pitää käyttää regressiota
+
+################################################################################
+r_energy_fromAGB_decrease_basedOnSI_on_pixels_where_clANDgl_energy_known_MMkcal_perpix_positive <-
+  (r_kcal_from_065xAGB_MM_ha$current_herd_str_MMkcal_ha) *
+  cellSize(r_kcal_from_065xAGB_MM_ha$current_herd_str_MMkcal_ha, unit = "ha") *
+  
+  mask(r_potential_cropland_expansion_croplandmask_fraction_positive, # note cl mask
+       r_kcal_from_065xAGB_MM_ha$current_herd_str_MMkcal_ha) # so this masks gl to areas where cl are known (so both known)
+
+# check this
+test2e <- 
+  global(r_energy_fromAGB_decrease_basedOnSI_on_pixels_where_clANDgl_energy_known_MMkcal_perpix_positive, 
+                "sum", na.rm=T)/1e6
+test2e <- round(test2e, 1) # from 34.1 to  0
+
+
+
+
+################################################################################
+r_fraction_cl_where_amount_ofAGBprot_not_known <- 
+  mask(r_fraction_cl_0toNA,
+       r_protein_from_065xAGB_kg_ha$current_herd_str, 
+       inverse = T) # näille alueille pitää laskea AGB proteiini regression avulla ---------------------------------------------- jatka tästä
+
+
+r_energy_fromAGB_decrease_basedOnSI_on_cl_pixels_where_gl_energy_NOTknown_MMkcal_perpix_positive <-
+  (r_predicted_AGB_based_protein_yield_kg_ha/1000) *
+  cellSize(r_predicted_AGB_based_protein_yield_kg_ha, unit = "ha") * # this can be also unmasked raster
+  
+  mask(r_potential_cropland_expansion_croplandmask_fraction_positive,
+       r_fraction_cl_where_amount_ofAGBprot_not_known)
+
+#check this
+test3 <- global(r_protein_fromAGB_decrease_basedOnSI_on_cl_pixels_where_gl_protein_NOTknown_mt_perpix_positive, "sum",na.rm=T)/1e6
+test3 <- round(test3, 1)
+
+################################################################################
+
+r_protein_fromAGB_decrease_basedOnSI_on_cl_pixels_where_gl_protein_NOTknown_mt_perpix_positive <-
+  (r_predicted_AGB_based_protein_yield_kg_ha/1000) *
+  cellSize(r_predicted_AGB_based_protein_yield_kg_ha, unit = "ha") * # this can be also unmasked raster
+  
+  mask(r_potential_cropland_expansion_croplandmask_fraction_positive,
+       r_fraction_cl_where_amount_ofAGBprot_not_known)
+
+#check this
+test3 <- global(r_protein_fromAGB_decrease_basedOnSI_on_cl_pixels_where_gl_protein_NOTknown_mt_perpix_positive, "sum",na.rm=T)/1e6
+test3 <- round(test3, 1)
+
+################################################################################
+```
+

@@ -1,0 +1,244 @@
+---
+title: "PMV test"
+author: "JP"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+
+! muunnetaanko elävän eläimen painosta vai carcassista?
+! kasvit muutettu nyt suoraan yieldistä
+
+
+# Priority micronutrients value PMV
+
+SPAM --------- PMV
+
+```{r}
+r_global_prod_crops_mt # unit on tons per pixel
+names(r_global_prod_crops_mt)
+#  [1] "WHEA" "RICE" "BARL" "MAIZ" "PMIL" "MILL" "SORG" "OCER" "CASS" "POTA" "SWPO" "YAMS" "ORTS" "BEAN" "CHIC" "COWP" "PIGE"
+# [18] "OPUL" "LENT" "SOYB" "GROU" "CNUT" "BANA" "PLNT" "TROF" "TEMF" "VEGE"
+
+# Muutetaan grammoiksi
+r_global_prod_crops_g <- r_global_prod_crops_mt * 1e6
+
+# PMV yksiköt
+pmv_data  <- data.frame(
+  crop = c("WHEA", "RICE", "BARL", "MAIZ", "PMIL", "MILL", "SORG", "OCER", "CASS", "POTA", "SWPO", "YAMS", "ORTS", "BEAN", "CHIC", "COWP", "PIGE", "OPUL", "LENT", "SOYB", "GROU", "CNUT", "BANA", "PLNT", "TROF", "TEMF", "VEGE"),
+  pmv_grams = c(380.36, 791.94, 409.40, 264.46, 409.397346, 409.397346, 409.397346, 409.397346, 2461.86, 1009.88, 1009.88, 1076.42, 1076.42, 157.53, 123.00, 122.9956647, 122.9956647, 157.53, 157.53, 1793.00, 269.84, 940.00, 2876.92, 2876.916667, 940, 940, 621.00)
+)
+
+# PMV wheat = 380.36 eli tarvitaan 380.36 g vehnäleipää, jotta saadaan 1 PMV ykskkö
+
+# r_PMV_units_perpix_whea <- r_global_prod_crops_g$WHEA / 380.36
+# r_million_PMV_units_perpix_whea <- r_PMV_units_perpix_whea / 1e6
+
+
+
+
+# Funktio, joka laskee PMV-yksiköt per pikseli tietylle kasville
+calculate_pmv_per_pixel <- function(cropname) {
+  pmv_per_gram <- pmv_data %>% 
+    filter(crop == cropname) %>% 
+    pull(pmv_grams)
+  
+  r_production_crop_g <- r_global_prod_crops_g[[cropname]]
+  r_pmv_units_perpix <- r_production_crop_g / pmv_per_gram
+  r_pmv_units_perpix <- r_pmv_units_perpix 
+  
+  return(r_pmv_units_perpix)
+}
+
+# Lasketaan PMV-yksiköt jokaiselle kasville ja tallennetaan tulokset listaan
+pmv_results_crops <- lapply(names(r_global_prod_crops_mt), calculate_pmv_per_pixel)
+pmv_results_crops <- rast(pmv_results_crops)
+
+
+# Sum these: how many PMV units different crop can produce? 
+pmv_results_crops_sum <- sum(pmv_results_crops, na.rm = T)
+summary(pmv_results_crops_sum)
+global(pmv_results_crops_sum, "sum",na.rm = T)/1e12 # 11.92 e12  PMV units total
+```
+
+
+
+
+# Same for animals
+
+- muutetaan ensin kg protein/ha yksikköön kg per pikseli
+
+```{r}
+r_protein_from_AGB_kg_perpix
+global(r_protein_from_AGB_kg_perpix, "sum",na.rm = T)/1e9 # 9.7 mmt protein
+
+# Muunnetaan ruhopainoksi tai teuraspainoksi
+# 1 kg proteiinia vastaa 1 / 0.1547648 = 6.46 kg ruhopainoa
+# r_ruhopaino_from_AGB_kg_perpix <- r_protein_from_AGB_kg_perpix / 0.1547648
+# r_elopaino_from_AGB_kg_perpix <- r_ruhopaino_from_AGB_kg_perpix / 0.5 # oletetaan että teuraspaino on 50% elopainosta
+# r_elopaino_from_AGB_g_perpix <- 1000 * r_elopaino_from_AGB_kg_perpix
+# 
+# pmv_results_beef <- r_elopaino_from_AGB_g_perpix / 95.81 
+# global(pmv_results_beef, "sum",na.rm = T)/1e12 # 1.31e12 PMV units
+
+
+# Tarkempi dressing percentages scriptistä
+r_carcassWeight_from_AGB_kg_perpix
+pmv_results_beef <- 1000 * r_carcassWeight_from_AGB_kg_perpix / 95.81
+global(pmv_results_beef, "sum",na.rm = T)/1e12 # 0.67e12 PMV units
+
+
+
+
+
+# globaaleilla liha-arvoilla. fbs wide mukaan bovine lihan tuotanto 74003 1e6 kiloa
+bov_meat_fao_g <- 74003 * 1e6 * 1e3
+
+(bov_meat_fao_g / 95.81) / 1e12 # 0.77e12 PMV units -- rather close to our own estimate 
+# since FAO estimate is not only for grazing lands
+
+
+```
+# Testi CC ja AU avulla
+
+```{r}
+r_agb_kg_perpix
+
+# muunnetaan CC ksi
+# intake_feed_year <- 0.03  *365* 455
+# intake_feed_year # 4980 kg vuodessa
+
+library(truncnorm)
+intake_forage <- median(rtruncnorm(1000, a=0.018, b=0.040, mean = 0.020)) * 365 * 455 # from https://github.com/jpiippon/cc_rsd_repo/blob/main/simulation.Rmd
+intake_forage 
+
+# ---------------------------------------------------------- CC in animal units perpix
+cc_2020_au_perpix <- r_agb_kg_perpix / intake_forage
+
+# ---------------------------------------------------------- convert to kg per pixel
+cc_2020_kg_perpix <- cc_2020_au_perpix * 455
+
+# ---------------------------------------------------------- convert to carcass weight
+# beef
+cc_2020_kg_perpix_carcass_beef <- cc_2020_kg_perpix * r_dresspercBeef
+
+# ---------------------------------------------------------- convert to protein beef perpix
+# beef
+cc_2020_kg_protein_perpix_beef <- cc_2020_kg_perpix_carcass_beef * r_protein_fraction_Meat_from_FAOtables
+
+
+
+
+# PMV beef cc:n avulla ja ilman teuraspainoa
+pmv_beef_cc <- (1000*cc_2020_kg_perpix_carcass_beef / 95.81)
+global(pmv_beef_cc, "sum",na.rm = T) / 1e12 # 0.85 * 10^12 -->
+# our FCR based estimate was  0.67e12 PMV units
+
+
+
+
+```
+
+
+
+# Plot PMV results
+
+
+```{r}
+# crops better based on total produced PMV values
+global(pmv_results_crops_sum, "sum",na.rm = T) /
+  global(pmv_results_beef, "sum",na.rm = T) # 18 x better based on this
+
+
+# PMV per hectare
+pmv_results_crops_sum_ha <-
+  pmv_results_crops_sum / 
+  (cellSize(pmv_results_crops_sum, unit = "ha") * r_fraction_cl_0toNA)
+
+pmv_results_beef_ha <-
+  pmv_results_beef / 
+  (cellSize(pmv_results_beef, unit = "ha") * r_fraction_gl_0toNA  )
+
+
+
+pal_protein_lajolla <- scico(n = 6, palette = "lajolla", begin = 0.15, end = 1, direction = -1) # previously ended 0.85 ! check direction
+
+
+
+# ---------------------------------------------------------- per ha
+plt_pmv_results_beef <-
+  create_index_map(r_index = pmv_results_beef_ha, 
+                   tocrs = "ESRI:54030",
+                   index_main_title = "PMV units per ha, beef",
+                   index_label = "[PMV]",
+                   colorpal = pal_protein_lajolla,
+                   breakvals = c(0, 10, 50, 100, 250, 500, Inf),
+                   breaknames = c("<10", "10-50", "50-100", "100-250",
+                                  "250-500", ">500"))
+plt_pmv_results_beef
+
+
+
+plt_pmv_results_crops <-
+  create_index_map(r_index = pmv_results_crops_sum_ha, 
+                   tocrs = "ESRI:54030",
+                   index_main_title = "PMV units per ha, crops",
+                   index_label = "[PMV]",
+                   colorpal = pal_protein_lajolla,
+                   breakvals = c(0, 100, 500, 1000, 2500, 5000, Inf),
+                   breaknames = c("<100", "100-500", "500-100", "1000-2500",
+                                  "2500-5000", ">5000"))
+plt_pmv_results_crops
+
+
+plt_pmv_results_all_perha <-
+  tmap_arrange(plt_pmv_results_beef, 
+               plt_pmv_results_crops)
+
+plt_pmv_results_all_perha
+
+tmap_save(plt_pmv_results_all_perha, filename = 
+            here("Supplementary_materials", "Figures_supplementary", "PMV_per_ha.pdf"))
+
+
+
+
+
+
+# ---------------------------------------------------------- per pix
+plt_pmv_results_crops <-
+  create_index_map(r_index = pmv_results_crops_sum/1e6, 
+                   tocrs = "ESRI:54030",
+                   index_main_title = "Million PMV units per pixel, crops",
+                   index_label = "[PMV]",
+                   colorpal = pal_protein_lajolla,
+                   breakvals = c(0, 0.1, 1, 10, 100, 1000, Inf),
+                   breaknames = c("0 - 0.1", "0.1 - 1", "1 - 10", "10 - 100", "100 - 1000", " > 1000"))
+plt_pmv_results_crops
+
+
+plt_pmv_results_beef <-
+  create_index_map(r_index = pmv_results_beef/1e6, 
+                   tocrs = "ESRI:54030",
+                   index_main_title = "Million PMV units per pixel, beef",
+                   index_label = "[PMV]",
+                   colorpal = pal_protein_lajolla,
+                   breakvals = c(0, 0.1, 1, 10, 100, 1000, Inf),
+                   breaknames = c("0 - 0.1", "0.1 - 1", "1 - 10", "10 - 100", "100 - 1000", " > 1000"))
+plt_pmv_results_beef
+
+
+
+plt_pmv_results_all_perpix <-
+  tmap_arrange(plt_pmv_results_crops, 
+               plt_pmv_results_beef)
+
+plt_pmv_results_all_perpix
+
+tmap_save(plt_pmv_results_all_perpix, filename = here("Supplementary_materials", "Figures_supplementary", "pmv_results.pdf"))
+
+
+
+
+```
+

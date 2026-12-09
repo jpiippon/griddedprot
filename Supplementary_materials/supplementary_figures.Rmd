@@ -1,0 +1,1933 @@
+---
+title: "Supplementary"
+author: "Johannes Piipponen"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+# Color palettes for plotting
+
+```{r}
+pal_npp <- scico(n = 5,begin = 0.6, end = 1, palette = "corkO")
+# scico(n = 6, palette = "bamako", direction = -1, begin = 0.5, end = 1)
+pal_agb <- scico(n = 6, palette = "bamako", direction = -1)
+# pal_protein <- scico(n = 10, palette = "hawaii", begin = 0.05,end = 0.85,
+#                               direction = -1) # use lajolla instead!
+pal_protein_lajolla <- scico(n = 6, palette = "lajolla", begin = 0.15, end = 1, direction = -1)
+pal_share_nuuk <- scico(n = 7, palette = "nuuk",  direction = -1) 
+pal_fcr <- scico(n = 6, palette = "tokyo", direction = -1)
+pal_lur <- scico(n =4, palette = "imola", direction = -1) 
+pal_cv <-  scico(n = 6, palette = "nuuk", direction = -1)
+
+# test
+pal_protein_test <- 
+  c("#66c2a5", "#a6d854", "#fee08b", "#fdae61", "#f46d43", "#d53e4f")
+
+```
+
+
+
+
+
+# Raster showing abobeground fraction of the NPP
+Based on Sun et al. https://link.springer.com/article/10.1007/s11427-020-1837-9
+
+#edited by reeti: make cleaner pngs
+
+```{r}
+#--------------------------- 5arcmin data created in E:input_data_processing.Rmd
+MAP_5arcmin_nomask <-
+  here("Data", "Input", "TerraClimate", "output",
+       "MAP_nomask_5arcmin.tif") %>% 
+  rast()
+
+MAT_5arcmin_nomask <-
+  here("Data", "Input", "TerraClimate", "output",
+       "MAT_nomask_5arcmin.tif") %>% 
+  rast()
+
+
+  # Sun et al
+f_ANPP_fraction_sun_et_al <-  
+  (1 - (0.000000114*MAP_5arcmin_nomask^2 - 0.000307*MAP_5arcmin_nomask - 0.00665*MAT_5arcmin_nomask + 0.786))
+  ## delete some negative values (somewhere in East Asia where it rains a lot)
+f_ANPP_fraction_sun_et_al[f_ANPP_fraction_sun_et_al < 0] <- 0 
+names(f_ANPP_fraction_sun_et_al) <- "fANPP Sun et al"
+plot(f_ANPP_fraction_sun_et_al)
+
+
+  # Hui and Jackson
+f_ANPP_fraction_hui_and_jackson <-
+  (0.171 + 0.0129 * MAT_5arcmin_nomask)
+f_ANPP_fraction_hui_and_jackson[f_ANPP_fraction_hui_and_jackson <0] <- 0
+names(f_ANPP_fraction_hui_and_jackson) <- "fANPP Hui and Jackson"
+plot(f_ANPP_fraction_hui_and_jackson)
+
+
+
+
+####### Stack and mask to current grazing lands
+f_ANPP_both <- c(f_ANPP_fraction_sun_et_al,
+                 f_ANPP_fraction_hui_and_jackson)
+
+f_ANPP_both <- mask(f_ANPP_both,
+                    r_fraction_gl_cl_total_0toNA)
+
+
+global(f_ANPP_both, fun = "mean", na.rm = T) # 0.43 for Sun et al and 0.36 for Hui and Jackson
+
+
+
+# ------------------------------------------------------------ plot
+pal_ANPP_fraction<-  scico(n = 7, palette = "hawaii", begin = 0.1, end = 0.8)
+
+
+(plt_ANPP_fractions <- 
+    create_index_map(r_index = f_ANPP_both,
+                     tocrs = "ESRI:54030",
+                     index_main_title = "Fraction of NPP allocated aboveground",
+                     index_label = "",
+                     colorpal = pal_ANPP_fraction,
+                     breakvals = c(0, 0.10, 0.20, 0.30, 0.40, 0.50, 0.60, Inf),
+                     breaknames = c("<0.1", "0.1-0.2","0.2-0.3",
+                                    "0.3-0.4","0.4-0.5", "0.5-0.6", ">0.6")))
+
+
+# tpan save
+tmap_save(plt_ANPP_fractions, 
+          here("supplementary_materials", "plt_ANPP_fractions.df"),
+          width = 180, height = 150, units = "mm")
+
+
+
+
+
+
+
+
+
+
+
+
+#clean pngs
+
+tmap_mode("plot")
+
+# Output folder
+fnpp_out_dir <- here("Extended_data_and_figs", "extended_figs", "fANPP_clean_pngs")
+
+if (!dir.exists(fnpp_out_dir)) {
+  dir.create(fnpp_out_dir, recursive = TRUE)
+}
+
+# Palette and breaks
+pal_ANPP_fraction <- scico(
+  n = 7,
+  palette = "hawaii",
+  begin = 0.1,
+  end = 0.8
+)
+
+fnpp_breakvals <- c(0, 0.10, 0.20, 0.30, 0.40, 0.50, 0.60, Inf)
+
+fnpp_breaknames <- c(
+  "< 0.1",
+  "0.1–0.2",
+  "0.2–0.3",
+  "0.3–0.4",
+  "0.4–0.5",
+  "0.5–0.6",
+  "> 0.6"
+)
+
+# Make sure layers are masked to agricultural/grazing/cropland mask
+f_ANPP_sun_clean <- mask(
+  f_ANPP_fraction_sun_et_al,
+  r_fraction_gl_cl_total_0toNA
+)
+
+f_ANPP_hui_clean <- mask(
+  f_ANPP_fraction_hui_and_jackson,
+  r_fraction_gl_cl_total_0toNA
+)
+
+names(f_ANPP_sun_clean) <- "fANPP_Sun_et_al"
+names(f_ANPP_hui_clean) <- "fANPP_Hui_Jackson"
+
+# Medians for reporting if wanted
+fANPP_sun_median <- median(values(f_ANPP_sun_clean, na.rm = TRUE), na.rm = TRUE)
+fANPP_hui_median <- median(values(f_ANPP_hui_clean, na.rm = TRUE), na.rm = TRUE)
+
+cat(sprintf("Median fANPP, Sun et al.: %.2f\n", fANPP_sun_median))
+cat(sprintf("Median fANPP, Hui & Jackson: %.2f\n", fANPP_hui_median))
+
+
+plt_fANPP_sun <- create_index_map2(
+  r_index = f_ANPP_sun_clean,
+  tocrs = "ESRI:54030",
+  index_main_title = "",
+  index_label = paste0("Fraction of NPP allocated aboveground\nMedian = ", round(fANPP_sun_median, 2)),
+  colorpal = pal_ANPP_fraction,
+  breakvals = fnpp_breakvals,
+  breaknames = fnpp_breaknames
+)
+
+plt_fANPP_hui <- create_index_map2(
+  r_index = f_ANPP_hui_clean,
+  tocrs = "ESRI:54030",
+  index_main_title = "",
+  index_label = paste0("Fraction of NPP allocated aboveground\nMedian = ", round(fANPP_hui_median, 2)),
+  colorpal = pal_ANPP_fraction,
+  breakvals = fnpp_breakvals,
+  breaknames = fnpp_breaknames
+)
+
+# Save clean versions without title/legend for Illustrator
+tmap_save(
+  plt_fANPP_sun + tm_layout(main.title = "", legend.show = FALSE),
+  filename = here(fnpp_out_dir, "fANPP_Sun_et_al_clean.png"),
+  width = 160,
+  height = 90,
+  units = "mm",
+  dpi = 450,
+  bg = "transparent"
+)
+
+tmap_save(
+  plt_fANPP_hui + tm_layout(main.title = "", legend.show = FALSE),
+  filename = here(fnpp_out_dir, "fANPP_Hui_and_Jackson_clean.png"),
+  width = 160,
+  height = 90,
+  units = "mm",
+  dpi = 450,
+  bg = "transparent"
+)
+
+
+# Save standalone horizontal legend
+save_horizontal_legend <- function(labels, colors, title, filename) {
+  
+  legend_df <- tibble(
+    x = seq_along(labels),
+    y = 1,
+    label = factor(labels, levels = labels)
+  )
+  
+  p <- ggplot(legend_df, aes(x = x, y = y, fill = label)) +
+    geom_tile(width = 1, height = 1, colour = NA) +
+    scale_fill_manual(values = setNames(colors, labels), drop = FALSE) +
+    scale_x_continuous(
+      breaks = seq_along(labels),
+      labels = labels,
+      expand = c(0, 0)
+    ) +
+    scale_y_continuous(expand = c(0, 0)) +
+    guides(fill = "none") +
+    labs(title = title) +
+    coord_fixed(ratio = 0.35, clip = "off") +
+    theme_void(base_size = 10) +
+    theme(
+      plot.title = element_text(
+        hjust = 0.5,
+        size = 10,
+        face = "plain",
+        margin = margin(b = 4)
+      ),
+      axis.text.x = element_text(
+        size = 8,
+        colour = "black",
+        margin = margin(t = 3)
+      ),
+      plot.margin = margin(4, 4, 12, 4)
+    )
+  
+  ggsave(
+    filename = filename,
+    plot = p,
+    width = 105,
+    height = 22,
+    units = "mm",
+    dpi = 450,
+    bg = "transparent"
+  )
+}
+
+save_horizontal_legend(
+  labels = fnpp_breaknames,
+  colors = pal_ANPP_fraction,
+  title = "Fraction of NPP allocated aboveground",
+  filename = here(fnpp_out_dir, "legend_fANPP_fraction.png")
+)
+
+```
+
+
+
+
+# Selected SPAM crops -Table S1
+
+```{r}
+#------------------------------------------------------ selected crops to data frame
+library(flextable)
+
+df_appendix_27crops <- fbs_crops_wide_filled %>% 
+  filter(Area == "World") %>% 
+  dplyr::select(Item, spamname) %>% 
+  as_tibble() %>% 
+  flextable(., cwidth = 2) %>% 
+  flextable::fontsize(., size = 8)
+  
+
+#save_as_image(df_appendix_27crops, path = here("Figures", "Supplementary", "selected_crops.png"))
+save_as_docx(df_appendix_27crops, path = here("Figures", "Supplementary", "selected_crops.docx"))
+
+
+```
+
+# Digestibility table
+
+```{r}
+# Muodostetaan keskiarvorivit datakehykseen
+average_digestibility <- tibble(
+  Item = c("Average_Protein_Digestibility_Meat", "Average_Protein_Digestibility_Plants"),
+  SPAM_name = NA,
+  Protein_digestibility_mean_percent = c(meat_digestibility, plant_digestibility),
+  Protein_digestibility_min_percent = NA,
+  Protein_digestibility_max_percent = NA,
+  Notes = NA,
+  Source_No = NA,
+  Source = NA
+)
+
+average_digestibility$Protein_digestibility_mean_percent <-
+  as.numeric(average_digestibility$Protein_digestibility_mean_percent)
+
+
+# combine
+digestibility_table <- 
+  rbind(digest_raw, average_digestibility) %>%
+  as_tibble() %>%
+  dplyr::select(Item, SPAM_name, Protein_digestibility_mean_percent,
+                Protein_digestibility_min_percent, Protein_digestibility_max_percent,
+                Source_No, Notes)%>%
+  mutate(across(where(is.numeric), ~ round(., digits = 1))) 
+
+
+
+# Modify column names
+names(digestibility_table) <- c("Item", "SPAM name", "Protein digestibility mean (%)",
+                                "Protein digestibility min (%)", "Protein digestibility max (%)",
+                                 "Source No", "Notes")
+
+digestibility_flextable <- digestibility_table %>% 
+  flextable(., cwidth = 1)
+
+
+
+
+# # Reduce padding and use autofit to adjust column width
+#digestibility_flextable <- flextable::autofit(digestibility_flextable)
+digestibility_flextable <- flextable::fontsize(digestibility_flextable, size = 8)
+digestibility_flextable
+
+# Save as a docx file
+flextable::save_as_docx(digestibility_flextable, path = here("Figures", "Supplementary", "digestibility.docx"))
+
+```
+
+
+# Energy (kcal) production, AGB & SPAM
+Amount of energy grazing livestock can produce from AGB on grazing lands
+Amount of energy crops can produce on croplands
+
+```{r}
+# ----------------------------------------------------------------- energy, AGB
+quantile(values(r_kcal_from_AGB_MM_ha$dairy_MMkcal_ha), probs = c(seq(0,1, by = 0.1666667)), na.rm =T)
+#         0%  16.66667%  33.33334%  50.00001%  66.66668%  83.33335% 
+# 0.00000000 0.00919765 0.03786365 0.06520542 0.10043649 0.15858450 
+
+(plt_animal_kcal_hydeareas <- 
+    create_index_map(r_index = r_kcal_from_AGB_MM_ha, 
+                     tocrs = "ESRI:54030",
+                     index_main_title = "Livestcok energy production from aboveground biomass (AGB)",
+                     index_label = "[million kcal/ha]",
+                     colorpal = pal_protein_lajolla,
+                     breakvals = c(0, 0.02, 0.05, 0.1, 1, 5, Inf),
+                     breaknames = c("<0.02","0.02-0.05",
+                                  "0.05-0.1","0.1-1", "1-5", ">5"))) 
+
+tmap_save(plt_animal_kcal_hydeareas, filename = 
+            here("Supplementary", "Energy kcal production of livestock from AGB on gl.png")) 
+
+
+
+# ----------------------------------------------- energy, crops (sum of 27 crops)
+# Energy, sum of 27 crops
+quantile(values(r_kcal_allcrops_sum_MM_ha), probs = c(seq(0,1, by = 0.1666667)), na.rm =T)
+ #        0%   16.66667%   33.33334%   50.00001%   66.66668%   83.33335% 
+ # 0.04317925  2.99955273  4.67244514  6.56946602  9.10925271 13.12559408 
+
+(plt_crop_kcal <- 
+    create_index_map(r_index = r_kcal_allcrops_sum_MM_ha, # millions of kcal
+                     tocrs = "ESRI:54030",
+                     index_main_title = "Energy production of crops in 2010",
+                     index_label = "[million kcal/ha]",
+                     colorpal = pal_protein_lajolla,
+                     breakvals = c(0, 0.2, 0.5, 1, 10, 50, Inf),
+                     breaknames = c("<0.2","0.2-0.5",
+                                  "0.5-1","1-10", "10-50", ">50"))) 
+
+tmap_save(plt_crop_kcal, filename = 
+            here("Supplementary", "Energy kcal production of 27 SPAM crops on cl.png")) 
+```
+
+
+# Combined energy and shares of energy
+
+```{r}
+
+
+(plts_combined_energy <- 
+  create_index_map(r_index = r_combined_energy_plots, 
+                   tocrs = "ESRI:54030",
+                   index_main_title = "",
+                   index_label = "[million kcal/ha]",
+                   colorpal = pal_protein_lajolla, # test different palettes
+                   colorNA = "NA",
+                   breakvals = c(0, 0.2, 0.5, 1, 10, 50, Inf),
+                   breaknames = c("<0.2","0.2-0.5",
+                                  "0.5-1","1-10", "10-50", ">50"))) 
+
+  
+
+(plts_shares_energy <-  
+    create_index_map(r_index = r_shares_plot_energy, 
+                     tocrs = "ESRI:54030",
+                     index_main_title = "",
+                     index_label = "[%]",
+                     colorpal = pal_share,
+                     colorNA = "NA",
+                     breakvals = c(0, 10, 25, 50, 75, 90, 100),
+                     breaknames = c("<10", "10-25", "25-50","50-75","75-90", "90-100"))) 
+  
+
+plts_combined_energy_and_shares <-
+  tmap_arrange(
+    plts_combined_energy,
+    plts_shares_energy,
+  ncol = 3
+)
+plts_combined_energy_and_shares
+
+tmap_save(plts_combined_energy_and_shares, filename = 
+            here("Figures", "Supplementary", "Combined energy and shares with different masks.pdf")) 
+```
+
+# Results assuming cropland CAN decrease 
+
+# Cropland expansion maps
+
+```{r}
+r_cropland_expansion_percent_cl_CAN_dec <-
+  here("Data", "Supplementary",
+       "r_cropland_expansion_percent_cl_CAN_dec.tif") %>% 
+  rast()
+
+
+r_cropland_expansion_percent_cl_CAN_dec_subset <- 
+  subset(r_cropland_expansion_percent_cl_CAN_dec, 
+         c("MaxFracOfCell_ge1", "MaxFracOfCell_ge10",
+           "MaxFracOfCell_ge20", "MaxFracOfCell_ge33",
+           "MaxFracOfCell_ge40", "MaxFracOfCell_ge50",
+           "MaxFracOfCell_ge60", "MaxFracOfCell_ge75",
+           "MaxFracOfCell_ge90"))
+
+r_cropland_expansion_percent_cl_CAN_dec_subset <-
+  classify(r_cropland_expansion_percent_cl_CAN_dec_subset, cbind(NA,0)) %>% 
+  mask(., r_fraction_gl_cl_total_0toNA)
+
+# pal_cl_expansion_cl_CAN_dec <- scico(n = 11, palette = "nuuk",  direction = -1)
+# pal_cl_expansion_cl_CAN_dec <- scico(n = 11, palette = "managua",  direction = 1)
+pal_cl_expansion_cl_CAN_dec <- scico(n = 11, palette = "tofino",  direction = 1) "#DED8FF" "#99A8E1" "#5777B9" "#2F497A" "#19253D" "#0C1513" "#183219" "#2B5B2F" "#4A8C4B" "#8FBD73" "#DAE59A"
+
+(plt_r_cropland_expansion_percent_cl_CAN_dec <-
+  create_index_map(r_index = r_cropland_expansion_percent_cl_CAN_dec_subset, 
+                   tocrs = "ESRI:54030",
+                   index_main_title = "", 
+                   index_label = "[%]",
+                   colorpal = pal_cl_expansion_cl_CAN_dec,
+                   colorNA = "NA",
+                   breakvals = c(-100, -75, -50, -25, -10, -1, 1, 10, 25, 50, 100, Inf),
+                   breaknames = c("-100 to -75", "-75 to -50", "-50 to -25", 
+                                  "-25 to -10", "-10 to -1", "No change", 
+                                  "1 to 10", "10 to 25", "25 to 50", 
+                                  "50 to 100", "> 100")))
+
+
+tmap_save(plt_r_cropland_expansion_percent_cl_CAN_dec,
+          filename = here("Figures", "Supplementary",
+                          "plt_r_cropland_expansion_percent_cl_CAN_dec_9maps.pdf"))
+```
+
+
+#Line graph - Cropland expansion
+
+
+Plot line graph with ggplot and 
+NOt lur added yet add LUR here
+
+```{r}
+# Get data
+df_SI_cl_CAN_dec <-
+  read_excel(here("Data", "Supplementary", "Total_sums_cropland_expansion_and_optimised_protein_production_cl_CAN_dec.xlsx"))
+           
+# round
+df_rounded <- round(df_SI_cl_CAN_dec, 1) %>% 
+  dplyr::select(-Protein_from_AGB_decrease_mmt)
+
+#add median LUR value here ---- not done yet
+# df_LUR_SI_based_NAto0_noXY_medians_positive <-
+#   read.csv(here("Data", "Output", "LUR_medians_different_SI_thresholds.csv"))
+# 
+# df_rounded <-
+#   left_join(df_rounded,
+#             df_LUR_SI_based_NAto0_noXY_medians_positive,
+#             by = c("SI_class" = "SI"))
+
+  
+
+df_rounded <- df_rounded %>% 
+  rename("Current grazingland area" = "Current_grazingland_area_total_Mha",
+         "Current cropland area" = "Current_cropland_area_total_Mha",
+         "Current agricultural area" = "Current_agricultural_total_area_Mha",
+         "SI based unrestricted cropland" = "SI_based_unrestricted_cropland_Mha",
+         "SI based restricted cropland" = "SI_based_restricted_max_cropland_Mha",
+         "Potential cropland expansion" = "potential_cropland_expansion_Mha",
+         "Potential cropland expansion outside cropland" = "potential_cropland_expansion_outside_cl_Mha",
+         "Potential cropland expansion on grid cell containing cropland" = "potential_cropland_expansion_cl_mask_Mha",
+         "Original protein from AGB" = "Protein_from_AGB_original_mmt",
+         "Optimised protein from AGB" = "Protein_from_AGB_optimised_mmt",
+         "Original crop protein production" = "Original_crop_protein_production_mmt",
+         "Optimised crop protein" = "Optimised_crop_protein_mmt",
+         "Optimised combined protein" = "Optimised_combined_protein_mmt")# ,
+       #  "Median LUR"= "LUR_median")
+
+# Select columns
+Mha_columns <- 
+  c("Current grazingland area", 
+    "Current cropland area", 
+   # "Current agricultural area",
+  #  "SI based unrestricted cropland", 
+    "SI based restricted cropland",
+    "Potential cropland expansion",
+    "Potential cropland expansion outside cropland") #,
+  #  "Potential cropland expansion on grid cell containing cropland")
+
+prot_columns <- 
+  c(
+    #"Original protein from AGB",
+    "Optimised protein from AGB",
+    "Original crop protein production",
+ #   "Optimised crop protein",
+    "Optimised combined protein") #  "Median LUR"
+
+
+
+# Muuta df_rounded:n pitkäksi muodoksi
+df_SI_long_Mha <- df_rounded %>%
+  dplyr::select(SI_class, all_of(Mha_columns)) %>%
+  pivot_longer(cols = -SI_class, names_to = "Variable", values_to = "Value")
+
+df_SI_long_protein <- df_rounded %>%
+  dplyr::select(SI_class, all_of(prot_columns))  %>% 
+  pivot_longer(cols = -SI_class, names_to = "Variable", values_to = "Value")
+
+# df_SI_long_LUR <- df_rounded %>%
+#   dplyr::select(SI_class, "Median LUR")  %>% 
+#   pivot_longer(cols = -SI_class, names_to = "Variable", values_to = "Value")
+# 
+
+
+
+
+# Plot
+plt_hectares_line <- 
+  ggplot(df_SI_long_Mha %>% filter(SI_class > 0), 
+         aes(x = SI_class, y = Value, color = Variable, 
+             linetype = ifelse(Variable == "Current grazingland area", 
+                               "dotted", 
+                               ifelse(Variable %in% c("Current cropland area", "Current agricultural area"),
+                                      "dashed", "solid")))) +
+  geom_line(linewidth = 0.7) +
+  scale_x_continuous(breaks = seq(0, 100, 5), name = "SI class") +
+  scale_y_continuous(name = "Area, million hectares") +
+  labs(title = "",
+       subtitle = "Agricultural land available for crop production based on SI thresholds cl CAN decrease") +
+  scale_color_viridis_d() +
+  scale_linetype_manual(values = c("dashed","dotted", "solid")) +
+  guides(color = guide_legend(title = ""),
+         linetype = guide_legend(title = "")) +  # Updating legend titles
+  theme_classic() +
+  theme(text = element_text(size = 8),
+        legend.position = "bottom",
+        panel.spacing = unit(2, "lines"))
+
+plt_hectares_line
+
+
+# Protein
+plt_protein_line <- 
+  ggplot(df_SI_long_protein %>% filter(SI_class > 0), 
+         aes(x = SI_class, y = Value, color = Variable, 
+             linetype = ifelse(Variable %in% c("Original protein from AGB", "Original crop protein production"),
+                               "dashed", "solid"))) +
+  geom_line(linewidth = 0.7) +
+  scale_x_continuous(breaks = seq(0, 100, 5), name = "SI class") +
+  scale_y_continuous(name = "Protein, million metric tons (mmt)") +
+  labs(title = "",
+       subtitle = "Total protein production based on SI thresholds cl CAN decrease") +
+  scale_color_viridis_d(option ="inferno", begin = 0.3, direction = -1) +
+  #scale_color_scico_d(palette = "lajolla", begind = 0, end = 0.8) +
+  #scale_color_manual(values = my_palette) +
+  scale_linetype_manual(values = c("dashed", "solid")) +
+  guides(color = guide_legend(title = ""),
+         linetype = guide_legend(title = ""))+
+  theme_classic() +
+  theme(text = element_text(size = 8),
+        legend.position = "bottom",
+        panel.spacing = unit(2, "lines"))
+
+plt_protein_line
+
+
+
+# LUR
+# plt_LUR_line <- 
+#   ggplot(df_SI_long_LUR %>% filter(SI_class > 0), 
+#          aes(x = SI_class, y = Value, color = Variable)) +
+#   geom_line(linewidth = 0.7) +
+#   scale_x_continuous(breaks = seq(0, 100, 5), name = "SI class") +
+#   scale_y_continuous(name = "Median LUR") +
+#   labs(title = "",
+#        subtitle = "") +
+#   scale_color_scico_d(palette = "imola") +
+#   theme_classic() +
+#   theme(text = element_text(size = 8),
+#         legend.position = "bottom",
+#         panel.spacing = unit(2, "lines"))
+# 
+# plt_LUR_line
+
+# Combine the two updated plots
+plt_combined <- 
+  grid.arrange(plt_hectares_line,
+               plt_protein_line,
+  #             plt_LUR_line,
+               ncol = 2)
+plt_combined
+
+
+# ggsave(plt_hectares_line, filename = here("Figures", "Figure 5Linegraph_potential_cl_area_hectares.pdf"))
+# ggsave(plt_protein_line, filename = here("Figures", "Linegraph_potential_protein_production.pdf"))
+ggsave(plt_combined, 
+       filename = here("Figures", "Supplementary",
+                       "Figure 5 with cl CAN decrease Linegraph_combined_100SIrasters.pdf"))
+
+
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+#added by reeti: redo crop expansion figure
+(if all suitability based intermediate rasters are not saved, then this reproduces fig and other cropland expansion analysis)
+
+-agricultural land availability for crop production based on SI thresholds (line graph)
+-total protein production based on SI thresholds (line graph)
+-cropland expansion if regions with SI >= 33 would be converted to cropland (map)
+-same but with SI >= 75 (map)
+
+
+```{r}
+#check SI data 
+#this: "D:\article_griddedprot\Data\Input\Zabel Suitability\output\SI_5arcmin_overall_suitability_subset1to17_2010-2039_rcp8p5_rainfed.tif"
+r_si <- rast(here("Data", "Input", "Zabel Suitability", "output",
+                   "SI_5arcmin_overall_suitability_subset1to17_2010-2039_rcp8p5_rainfed.tif"))
+r_si
+plot(r_si)
+
+#every cell has a suitability value 0-100
+
+
+SI_5arcmin <- 
+  here("Data", "Input", "Zabel Suitability","output",
+       "SI_5arcmin_overall_suitability_subset1to17_2010-2039_rcp8p5_rainfed.tif") |> 
+  rast()
+# create masks:
+SI_33 <- 
+  terra::ifel(SI_5arcmin >= 33, SI_5arcmin, NA)
+SI_75 <- 
+  terra::ifel(SI_5arcmin >= 75, SI_5arcmin, NA)
+
+plot(SI_33)
+plot(SI_75)
+
+# add a line for current grazing area:
+r_fraction_gl_HYDE <-
+  here("Data", "Input", "HYDE", "HYDE3.3", "output",
+       "fraction_of_cell_that_is_hyde_grazingland2020_0toNA.tif") %>%
+  rast()
+r_fraction_gl_HYDE_0toNA <- 
+  classify(r_fraction_gl_HYDE, cbind(0,NA))
+plot(r_fraction_gl_HYDE_0toNA)
+
+# crop areas:
+r_fraction_cl <-
+  here("Data", "Intermediate_input","r_fraction_cl_with_27_spamcrops.tif") %>% 
+  rast()
+r_fraction_cl[r_fraction_cl >1] <- 1
+r_fraction_cl_0toNA <- classify(r_fraction_cl, cbind(0,NA))
+r_fraction_cl_NAto0 <- classify(r_fraction_cl, cbind(NA,0))
+plot(r_fraction_cl_0toNA)
+
+
+
+# current protein production from AGB and crops:
+r_prot_allcrops_sum_mt_perpix <- here("Data", "Intermediate_input","protein_production_27crops_sum_mt_perpix.tif") %>%
+  rast() 
+
+r_prot_allcrops_sum_kg_ha <- here("Data", "Intermediate_input","protein_production_27crops_sum_kg_ha.tif") %>%
+  rast()
+
+r_protein_from_AGB_kg_perpix <- here("Data", "Intermediate_input","r_protein_from_AGB_kg_perpix.tif") %>% rast() 
+
+r_protein_from_AGB_kg_ha <- here("Data", "Intermediate_input","r_protein_from_AGB_kg_ha.tif") %>% rast() 
+
+```
+
+
+
+```{r}
+# Redo from scratch: SI thresholds, line graphs, and SI33/SI75 maps
+# Does NOT require old SI intermediate rasters or old summary tables
+
+threshold_values <- 0:99
+
+out_dir_s12 <- here(
+  "Supplementary_materials-revised",
+  "Figures_supplementary",
+  "S12_clean_from_scratch"
+)
+
+dir.create(out_dir_s12, showWarnings = FALSE, recursive = TRUE)
+
+# If TRUE and the 30 arcsec SI file exists, use 30 arcsec SI and aggregate
+# to 5 arcmin fractions like the old code did.
+# If FALSE, use the existing 5 arcmin SI raster directly.
+use_30arcsec_SI_if_available <- TRUE
+
+# 5 arcmin SI raster
+SI_5arcmin <- rast(
+  here(
+    "Data", "Input", "Zabel Suitability", "output",
+    "SI_5arcmin_overall_suitability_subset1to17_2010-2039_rcp8p5_rainfed.tif"
+  )
+)
+
+names(SI_5arcmin) <- "SI"
+
+# Optional 30 arcsec SI raster, if available
+path_SI_30arcsec <- here(
+  "Data", "Input", "Zabel Suitability", "output",
+  "SI_30arcsec_overall_suitability_subset1to17_2010-2039_rcp8p5_rainfed.tif"
+)
+
+# Grazing land fraction
+r_fraction_gl_HYDE <- rast(
+  here(
+    "Data", "Input", "HYDE", "HYDE3.3", "output",
+    "fraction_of_cell_that_is_hyde_grazingland2020_0toNA.tif"
+  )
+)
+
+r_fraction_gl <- r_fraction_gl_HYDE
+r_fraction_gl[r_fraction_gl > 1] <- 1
+
+r_fraction_gl_0toNA <- classify(r_fraction_gl, cbind(0, NA))
+r_fraction_gl_NAto0 <- classify(r_fraction_gl, cbind(NA, 0))
+
+# Cropland fraction
+r_fraction_cl <- rast(
+  here(
+    "Data", "Intermediate_input",
+    "r_fraction_cl_with_27_spamcrops.tif"
+  )
+)
+
+r_fraction_cl[r_fraction_cl > 1] <- 1
+
+r_fraction_cl_0toNA <- classify(r_fraction_cl, cbind(0, NA))
+r_fraction_cl_NAto0 <- classify(r_fraction_cl, cbind(NA, 0))
+
+# Current agricultural land fraction: gl + cl, capped to 1
+r_fraction_gl_cl_total <- r_fraction_gl_NAto0 + r_fraction_cl_NAto0
+r_fraction_gl_cl_total[r_fraction_gl_cl_total > 1] <- 1
+
+r_fraction_gl_cl_total_0toNA <- classify(r_fraction_gl_cl_total, cbind(0, NA))
+
+# Current crop area in ha per pixel
+r_physical_areas_crops_sum_ha_perpix_NAto0 <-
+  r_fraction_cl_NAto0 * cellSize(r_fraction_cl_NAto0, unit = "ha")
+
+# Current crop area mask
+r_physical_areas_crops_sum_ha_perpix_0toNA <-
+  classify(r_physical_areas_crops_sum_ha_perpix_NAto0, cbind(0, NA))
+
+# Current crop protein
+r_prot_allcrops_sum_mt_perpix <- rast(
+  here(
+    "Data", "Intermediate_input",
+    "protein_production_27crops_sum_mt_perpix.tif"
+  )
+)
+
+r_prot_allcrops_sum_kg_ha <- rast(
+  here(
+    "Data", "Intermediate_input",
+    "protein_production_27crops_sum_kg_ha.tif"
+  )
+)
+
+# Current AGB/livestock protein
+r_protein_from_AGB_kg_perpix <- rast(
+  here(
+    "Data", "Intermediate_input",
+    "r_protein_from_AGB_kg_perpix.tif"
+  )
+)
+
+r_protein_from_AGB_kg_ha <- rast(
+  here(
+    "Data", "Intermediate_input",
+    "r_protein_from_AGB_kg_ha.tif"
+  )
+)
+
+# New potential protein yields on existing + new areas
+# These are used similarly to the simplified/test formula in old code.
+r_agb_prot_existing_plus_new_areas_kg_ha <- rast(
+  here(
+    "Data", "Intermediate_input",
+    "r_v5_agb_prot_existing_plus_new_areas_kg_ha.tif"
+  )
+)
+
+r_crop_prot_existing_plus_new_areas_kg_ha <- rast(
+  here(
+    "Data", "Intermediate_input",
+    "r_v5_crop_prot_existing_plus_new_areas_kg_ha_Rnew.tif"
+  )
+)
+
+# Boundary for maps
+reg_wgs_simple <- ms_simplify(reg_wgs) |>
+  filter(Region_new != "Ice")
+
+```
+
+
+
+
+```{r}
+# Create SI threshold rasters from scratch
+
+intermediate_dir_s12 <- here(
+  "Supplementary_materials-revised",
+  "Figures_supplementary",
+  "S12_clean_from_scratch",
+  "intermediate_rasters"
+)
+
+dir.create(intermediate_dir_s12, showWarnings = FALSE, recursive = TRUE)
+
+# Common write options
+wopt_s12 <- list(
+  datatype = "FLT4S",
+  gdal = c("COMPRESS=LZW", "TILED=YES", "BIGTIFF=YES")
+)
+
+
+# Align core rasters to SI_5arcmin and SAVE them
+
+message("Aligning base rasters to SI_5arcmin...")
+
+r_fraction_gl_cl_total <- resample(
+  r_fraction_gl_cl_total,
+  SI_5arcmin,
+  method = "near",
+  filename = file.path(intermediate_dir_s12, "r_fraction_gl_cl_total_aligned.tif"),
+  overwrite = TRUE,
+  wopt = wopt_s12
+)
+
+r_fraction_gl_cl_total_0toNA <- resample(
+  r_fraction_gl_cl_total_0toNA,
+  SI_5arcmin,
+  method = "near",
+  filename = file.path(intermediate_dir_s12, "r_fraction_gl_cl_total_0toNA_aligned.tif"),
+  overwrite = TRUE,
+  wopt = wopt_s12
+)
+
+r_fraction_cl_NAto0 <- resample(
+  r_fraction_cl_NAto0,
+  SI_5arcmin,
+  method = "near",
+  filename = file.path(intermediate_dir_s12, "r_fraction_cl_NAto0_aligned.tif"),
+  overwrite = TRUE,
+  wopt = wopt_s12
+)
+
+r_fraction_cl_0toNA <- resample(
+  r_fraction_cl_0toNA,
+  SI_5arcmin,
+  method = "near",
+  filename = file.path(intermediate_dir_s12, "r_fraction_cl_0toNA_aligned.tif"),
+  overwrite = TRUE,
+  wopt = wopt_s12
+)
+
+r_fraction_gl_NAto0 <- resample(
+  r_fraction_gl_NAto0,
+  SI_5arcmin,
+  method = "near",
+  filename = file.path(intermediate_dir_s12, "r_fraction_gl_NAto0_aligned.tif"),
+  overwrite = TRUE,
+  wopt = wopt_s12
+)
+
+r_fraction_gl_0toNA <- resample(
+  r_fraction_gl_0toNA,
+  SI_5arcmin,
+  method = "near",
+  filename = file.path(intermediate_dir_s12, "r_fraction_gl_0toNA_aligned.tif"),
+  overwrite = TRUE,
+  wopt = wopt_s12
+)
+
+r_physical_areas_crops_sum_ha_perpix_NAto0 <- resample(
+  r_physical_areas_crops_sum_ha_perpix_NAto0,
+  SI_5arcmin,
+  method = "near",
+  filename = file.path(intermediate_dir_s12, "r_physical_areas_crops_sum_ha_perpix_NAto0_aligned.tif"),
+  overwrite = TRUE,
+  wopt = wopt_s12
+)
+
+r_physical_areas_crops_sum_ha_perpix_0toNA <- classify(
+  r_physical_areas_crops_sum_ha_perpix_NAto0,
+  cbind(0, NA),
+  filename = file.path(intermediate_dir_s12, "r_physical_areas_crops_sum_ha_perpix_0toNA_aligned.tif"),
+  overwrite = TRUE,
+  wopt = wopt_s12
+)
+
+gc()
+
+```
+
+```{r}
+
+# Create unrestricted SI-threshold fraction rasters one-by-one
+
+message("Creating unrestricted SI-threshold fraction rasters...")
+
+unrestricted_files <- file.path(
+  intermediate_dir_s12,
+  paste0("FracOfCell_whenSI_ge", threshold_values, ".tif")
+)
+
+if (use_30arcsec_SI_if_available && file.exists(path_SI_30arcsec)) {
+  
+  message("Using 30 arcsec SI and aggregating to 5 arcmin fractions.")
+  
+  SI_30arcsec <- rast(path_SI_30arcsec)
+  
+  for (ii in seq_along(threshold_values)) {
+    
+    threshold <- threshold_values[ii]
+    outfile <- unrestricted_files[ii]
+    
+    if (file.exists(outfile)) {
+      message("Skipping existing: SI >= ", threshold)
+      next
+    }
+    
+    message("Processing SI threshold: ", threshold)
+    
+    rclmat <- matrix(c(threshold, Inf, 1), ncol = 3, byrow = TRUE)
+    
+    classified_file <- file.path(
+      intermediate_dir_s12,
+      paste0("tmp_classified_SI_ge", threshold, ".tif")
+    )
+    
+    aggregated_file <- file.path(
+      intermediate_dir_s12,
+      paste0("tmp_aggregated_SI_ge", threshold, ".tif")
+    )
+    
+    # Classify 30 arcsec to 0/1
+    classified_raster <- classify(
+      SI_30arcsec,
+      rclmat,
+      include.lowest = TRUE,
+      others = 0,
+      filename = classified_file,
+      overwrite = TRUE,
+      wopt = wopt_s12
+    )
+    
+    # Aggregate 30 arcsec binary raster to 5 arcmin fraction
+    # terra::aggregate default fun is mean, which is what we want for fraction.
+    aggregated_raster <- aggregate(
+      classified_raster,
+      fact = 10,
+      fun = "mean",
+      na.rm = TRUE,
+      filename = aggregated_file,
+      overwrite = TRUE,
+      wopt = wopt_s12
+    )
+    
+    # Resample to exact SI_5arcmin grid
+    resample(
+      aggregated_raster,
+      SI_5arcmin,
+      method = "bilinear",
+      filename = outfile,
+      overwrite = TRUE,
+      wopt = wopt_s12
+    )
+    
+    # Remove temp files for this threshold
+    rm(classified_raster, aggregated_raster)
+    gc()
+    
+    if (file.exists(classified_file)) file.remove(classified_file)
+    if (file.exists(aggregated_file)) file.remove(aggregated_file)
+  }
+  
+} else {
+  
+  message("Using 5 arcmin SI directly. Each cell is 0/1 per threshold.")
+  
+  for (ii in seq_along(threshold_values)) {
+    
+    threshold <- threshold_values[ii]
+    outfile <- unrestricted_files[ii]
+    
+    if (file.exists(outfile)) {
+      message("Skipping existing: SI >= ", threshold)
+      next
+    }
+    
+    message("Processing SI threshold: ", threshold)
+    
+    r_tmp <- terra::ifel(
+      SI_5arcmin >= threshold,
+      1,
+      0,
+      filename = outfile,
+      overwrite = TRUE,
+      wopt = wopt_s12
+    )
+    
+    rm(r_tmp)
+    gc()
+  }
+}
+
+# Make file-backed stack from saved single-layer files
+r_SIbased_unrestricted_cropland_fraction <- rast(unrestricted_files)
+
+names(r_SIbased_unrestricted_cropland_fraction) <-
+  paste0("FracOfCell_whenSI_ge", threshold_values)
+
+# Also save as one 100-layer GeoTIFF for future use
+writeRaster(
+  r_SIbased_unrestricted_cropland_fraction,
+  filename = file.path(intermediate_dir_s12, "Fraction_of_5arcmin_cell_where_SI_ge_threshold.tif"),
+  overwrite = TRUE,
+  wopt = wopt_s12
+)
+
+gc()
+
+```
+
+```{r}
+# Hectares unrestricted
+
+message("Creating unrestricted hectares raster...")
+
+cellsize_ha_5arcmin <- cellSize(
+  SI_5arcmin,
+  unit = "ha",
+  filename = file.path(intermediate_dir_s12, "cellsize_ha_5arcmin.tif"),
+  overwrite = TRUE,
+  wopt = wopt_s12
+)
+
+r_SIbased_unrestricted_cropland_ha_perpix <- r_SIbased_unrestricted_cropland_fraction *
+  cellsize_ha_5arcmin
+
+names(r_SIbased_unrestricted_cropland_ha_perpix) <-
+  paste0("Ha_whenSI_ge", threshold_values)
+
+r_SIbased_unrestricted_cropland_ha_perpix <- writeRaster(
+  r_SIbased_unrestricted_cropland_ha_perpix,
+  filename = file.path(intermediate_dir_s12, "unrestricted_amount_of_cropland_whenSI_ge_threshold_ha_perpix.tif"),
+  overwrite = TRUE,
+  wopt = wopt_s12
+)
+
+gc()
+
+```
+
+```{r}
+# Restrict max cropland to current agricultural land fraction, one layer at a time
+
+message("Creating restricted max cropland fraction rasters...")
+
+restricted_fraction_files <- file.path(
+  intermediate_dir_s12,
+  paste0("MaxFracOfCell_ge", threshold_values, ".tif")
+)
+
+for (ii in seq_along(threshold_values)) {
+  
+  threshold <- threshold_values[ii]
+  outfile <- restricted_fraction_files[ii]
+  
+  if (file.exists(outfile)) {
+    message("Skipping existing restricted fraction: SI >= ", threshold)
+    next
+  }
+  
+  message("Restricting by agricultural land fraction: SI >= ", threshold)
+  
+  raster_layer <- r_SIbased_unrestricted_cropland_fraction[[ii]]
+  
+  # Limit by current agricultural fraction.
+  # If unrestricted SI fraction > current gl+cl, use gl+cl.
+  # Otherwise use SI fraction.
+  limited_agrland <- ifel(
+    raster_layer > r_fraction_gl_cl_total,
+    r_fraction_gl_cl_total,
+    raster_layer,
+    filename = outfile,
+    overwrite = TRUE,
+    wopt = wopt_s12
+  )
+  
+  rm(raster_layer, limited_agrland)
+  gc()
+}
+
+r_SIbased_restricted_max_cropland_fraction <- rast(restricted_fraction_files)
+
+names(r_SIbased_restricted_max_cropland_fraction) <-
+  paste0("MaxFracOfCell_ge", threshold_values)
+
+writeRaster(
+  r_SIbased_restricted_max_cropland_fraction,
+  filename = file.path(intermediate_dir_s12, "Fraction_of_cropland_max_when_SI_ge_threshold.tif"),
+  overwrite = TRUE,
+  wopt = wopt_s12
+)
+
+r_SIbased_restricted_max_cropland_fraction_NAto0 <- classify(
+  r_SIbased_restricted_max_cropland_fraction,
+  cbind(NA, 0),
+  filename = file.path(intermediate_dir_s12, "Fraction_of_cropland_max_when_SI_ge_threshold_NAto0.tif"),
+  overwrite = TRUE,
+  wopt = wopt_s12
+)
+
+gc()
+
+```
+
+```{r}
+
+# 2.5 Hectares restricted
+message("Creating restricted max cropland hectares raster...")
+
+r_SIbased_restricted_max_cropland_ha_perpix <-
+  r_SIbased_restricted_max_cropland_fraction * cellsize_ha_5arcmin
+
+names(r_SIbased_restricted_max_cropland_ha_perpix) <-
+  paste0("MaxHaOfCell_ge", threshold_values)
+
+r_SIbased_restricted_max_cropland_ha_perpix <- writeRaster(
+  r_SIbased_restricted_max_cropland_ha_perpix,
+  filename = file.path(intermediate_dir_s12, "max_amount_of_cropland_whenSIgeThreshold_ha_perpix.tif"),
+  overwrite = TRUE,
+  wopt = wopt_s12
+)
+
+r_SIbased_restricted_max_cropland_ha_perpix_NAto0 <- classify(
+  r_SIbased_restricted_max_cropland_ha_perpix,
+  cbind(NA, 0),
+  filename = file.path(intermediate_dir_s12, "max_amount_of_cropland_whenSIgeThreshold_ha_perpix_NAto0.tif"),
+  overwrite = TRUE,
+  wopt = wopt_s12
+)
+
+gc()
+
+```
+
+```{r}
+
+# Potential cropland expansion: positive scenario, current CL cannot decrease
+
+message("Calculating potential cropland expansion...")
+
+# Hectares expansion
+r_potential_cropland_expansion_ha_perpix <-
+  r_SIbased_restricted_max_cropland_ha_perpix_NAto0 -
+  r_physical_areas_crops_sum_ha_perpix_NAto0
+
+r_potential_cropland_expansion_ha_perpix <- mask(
+  r_potential_cropland_expansion_ha_perpix,
+  r_fraction_gl_cl_total_0toNA,
+  filename = file.path(intermediate_dir_s12, "r_potential_cropland_expansion_ha_perpix_raw.tif"),
+  overwrite = TRUE,
+  wopt = wopt_s12
+)
+
+# Negative to zero
+r_potential_cropland_expansion_ha_perpix_positive <- terra::ifel(
+  r_potential_cropland_expansion_ha_perpix < 0,
+  0,
+  r_potential_cropland_expansion_ha_perpix,
+  filename = file.path(intermediate_dir_s12, "r_potential_cropland_expansion_ha_perpix_positive.tif"),
+  overwrite = TRUE,
+  wopt = wopt_s12
+)
+
+names(r_potential_cropland_expansion_ha_perpix_positive) <-
+  paste0("PotentialCLexp_ha_ge", threshold_values)
+
+# Cropland expansion on existing cropland cells
+r_potential_cropland_expansion_croplandmask_ha_perpix_positive <- mask(
+  r_potential_cropland_expansion_ha_perpix_positive,
+  r_physical_areas_crops_sum_ha_perpix_0toNA,
+  filename = file.path(intermediate_dir_s12, "r_potential_cropland_expansion_croplandmask_ha_perpix_positive.tif"),
+  overwrite = TRUE,
+  wopt = wopt_s12
+)
+
+# Cropland expansion outside current cropland
+r_potential_cropland_expansion_outside_croplands_ha_perpix_positive <- mask(
+  r_potential_cropland_expansion_ha_perpix_positive,
+  r_physical_areas_crops_sum_ha_perpix_0toNA,
+  inverse = TRUE,
+  filename = file.path(intermediate_dir_s12, "r_potential_cropland_expansion_outside_croplands_ha_perpix_positive.tif"),
+  overwrite = TRUE,
+  wopt = wopt_s12
+)
+
+# Fractions expansion
+r_potential_cropland_expansion_fraction <-
+  r_SIbased_restricted_max_cropland_fraction_NAto0 -
+  r_fraction_cl_NAto0
+
+r_potential_cropland_expansion_fraction <- mask(
+  r_potential_cropland_expansion_fraction,
+  r_fraction_gl_cl_total_0toNA,
+  filename = file.path(intermediate_dir_s12, "r_potential_cropland_expansion_fraction_raw.tif"),
+  overwrite = TRUE,
+  wopt = wopt_s12
+)
+
+# Negative to zero
+r_potential_cropland_expansion_fraction_positive <- terra::ifel(
+  r_potential_cropland_expansion_fraction < 0,
+  0,
+  r_potential_cropland_expansion_fraction,
+  filename = file.path(intermediate_dir_s12, "r_potential_cropland_expansion_fraction_positive.tif"),
+  overwrite = TRUE,
+  wopt = wopt_s12
+)
+
+names(r_potential_cropland_expansion_fraction_positive) <-
+  paste0("PotentialCLexp_frac_ge", threshold_values)
+
+r_potential_cropland_expansion_croplandmask_fraction_positive <- mask(
+  r_potential_cropland_expansion_fraction_positive,
+  r_physical_areas_crops_sum_ha_perpix_0toNA,
+  filename = file.path(intermediate_dir_s12, "r_potential_cropland_expansion_croplandmask_fraction_positive.tif"),
+  overwrite = TRUE,
+  wopt = wopt_s12
+)
+
+r_potential_cropland_expansion_outside_croplands_fraction_positive <- mask(
+  r_potential_cropland_expansion_fraction_positive,
+  r_physical_areas_crops_sum_ha_perpix_0toNA,
+  inverse = TRUE,
+  filename = file.path(intermediate_dir_s12, "r_potential_cropland_expansion_outside_croplands_fraction_positive.tif"),
+  overwrite = TRUE,
+  wopt = wopt_s12
+)
+
+
+# Cropland expansion percent
+r_cropland_expansion_percent_positive <- 100 *
+  r_potential_cropland_expansion_fraction_positive /
+  r_fraction_cl_NAto0
+
+r_cropland_expansion_percent_positive <- writeRaster(
+  r_cropland_expansion_percent_positive,
+  filename = file.path(intermediate_dir_s12, "r_cropland_expansion_percent_positive.tif"),
+  overwrite = TRUE,
+  wopt = wopt_s12
+)
+
+# Handle Inf:
+# if no current cropland and no expansion potential -> 0
+# if no current cropland and expansion potential exists -> -999 = "new cropland"
+r_cropland_expansion_percent_positive_Inf_handled <- ifel(
+  r_cropland_expansion_percent_positive == Inf,
+  ifel(r_potential_cropland_expansion_fraction_positive == 0, 0, -999),
+  r_cropland_expansion_percent_positive,
+  filename = file.path(intermediate_dir_s12, "r_cropland_expansion_percent_positive_Inf_handled.tif"),
+  overwrite = TRUE,
+  wopt = wopt_s12
+)
+
+names(r_cropland_expansion_percent_positive_Inf_handled) <-
+  paste0("CLexp_percent_ge", threshold_values)
+
+gc()
+
+
+```
+
+
+
+```{r}
+
+#Protein calculations for all SI thresholds
+
+# Align protein rasters to SI grid
+r_protein_from_AGB_kg_perpix <-
+  resample(r_protein_from_AGB_kg_perpix, SI_5arcmin, method = "bilinear")
+
+r_agb_prot_existing_plus_new_areas_kg_ha <-
+  resample(r_agb_prot_existing_plus_new_areas_kg_ha, SI_5arcmin, method = "bilinear")
+
+r_crop_prot_existing_plus_new_areas_kg_ha <-
+  resample(r_crop_prot_existing_plus_new_areas_kg_ha, SI_5arcmin, method = "bilinear")
+
+r_prot_allcrops_sum_mt_perpix <-
+  resample(r_prot_allcrops_sum_mt_perpix, SI_5arcmin, method = "bilinear")
+
+# Current combined protein, kg per pixel
+r_protein_combined_kg_perpix_clean <-
+  classify(r_protein_from_AGB_kg_perpix, cbind(NA, 0)) +
+  1000 * classify(r_prot_allcrops_sum_mt_perpix, cbind(NA, 0))
+
+names(r_protein_combined_kg_perpix_clean) <- "current_combined_protein_kg_perpix"
+
+# AGB protein decrease, metric tons per pixel
+r_protein_fromAGB_decrease_basedOnSI_mt_perpix_positive <-
+  (r_agb_prot_existing_plus_new_areas_kg_ha / 1000) *
+  cellSize(SI_5arcmin, unit = "ha") *
+  r_potential_cropland_expansion_fraction_positive
+
+r_protein_fromAGB_decrease_basedOnSI_mt_perpix_positive <-
+  mask(
+    r_protein_fromAGB_decrease_basedOnSI_mt_perpix_positive,
+    r_fraction_gl_cl_total_0toNA
+  )
+
+names(r_protein_fromAGB_decrease_basedOnSI_mt_perpix_positive) <-
+  paste0("AGBprot_decrease_mt_SI", threshold_values)
+
+# Optimized AGB protein, kg per pixel
+r_optimized_grazing_protein_kg_perpix_positive <-
+  classify(r_protein_from_AGB_kg_perpix, cbind(NA, 0)) -
+  1000 * classify(r_protein_fromAGB_decrease_basedOnSI_mt_perpix_positive, cbind(NA, 0))
+
+# Avoid tiny negative artifacts
+r_optimized_grazing_protein_kg_perpix_positive <-
+  terra::ifel(
+    r_optimized_grazing_protein_kg_perpix_positive < 0,
+    0,
+    r_optimized_grazing_protein_kg_perpix_positive
+  )
+
+names(r_optimized_grazing_protein_kg_perpix_positive) <-
+  paste0("prot_kgpix_SI", threshold_values)
+
+# Crop protein increase, metric tons per pixel
+r_crop_protein_increase_basedOnSI_mt_perpix_positive <-
+  (r_crop_prot_existing_plus_new_areas_kg_ha / 1000) *
+  cellSize(SI_5arcmin, unit = "ha") *
+  r_potential_cropland_expansion_fraction_positive
+
+r_crop_protein_increase_basedOnSI_mt_perpix_positive <-
+  mask(
+    r_crop_protein_increase_basedOnSI_mt_perpix_positive,
+    r_fraction_gl_cl_total_0toNA
+  )
+
+names(r_crop_protein_increase_basedOnSI_mt_perpix_positive) <-
+  paste0("cropProt_increase_mt_SI", threshold_values)
+
+# Optimized crop protein, metric tons per pixel
+r_optimised_protein_crops_mt_perpix_positive <-
+  classify(r_prot_allcrops_sum_mt_perpix, cbind(NA, 0)) +
+  classify(r_crop_protein_increase_basedOnSI_mt_perpix_positive, cbind(NA, 0))
+
+names(r_optimised_protein_crops_mt_perpix_positive) <-
+  paste0("cropProt_mtpix_SI", threshold_values)
+
+# Optimized combined protein, kg per pixel
+r_optimised_combined_protein_yield_kg_perpix_positive <-
+  classify(r_optimized_grazing_protein_kg_perpix_positive, cbind(NA, 0)) +
+  1000 * classify(r_optimised_protein_crops_mt_perpix_positive, cbind(NA, 0))
+
+names(r_optimised_combined_protein_yield_kg_perpix_positive) <-
+  paste0("combinedProt_kgpix_SI", threshold_values)
+
+```
+
+
+
+```{r}
+
+# Global sums table
+df_SI_positive <- tibble(
+  SI_class = threshold_values,
+  
+  Current_grazingland_area_total_Mha =
+    pull(global(r_fraction_gl_NAto0 * cellSize(SI_5arcmin, unit = "ha"),
+                "sum", na.rm = TRUE) / 1e6),
+  
+  Current_cropland_area_total_Mha =
+    pull(global(r_fraction_cl_NAto0 * cellSize(SI_5arcmin, unit = "ha"),
+                "sum", na.rm = TRUE) / 1e6),
+  
+  Current_agricultural_total_area_Mha =
+    pull(global(r_fraction_gl_cl_total * cellSize(SI_5arcmin, unit = "ha"),
+                "sum", na.rm = TRUE) / 1e6),
+  
+  SI_based_unrestricted_cropland_Mha =
+    pull(global(r_SIbased_unrestricted_cropland_ha_perpix,
+                "sum", na.rm = TRUE) / 1e6),
+  
+  SI_based_restricted_max_cropland_Mha =
+    pull(global(r_SIbased_restricted_max_cropland_ha_perpix,
+                "sum", na.rm = TRUE) / 1e6),
+  
+  potential_cropland_expansion_Mha =
+    pull(global(r_potential_cropland_expansion_ha_perpix_positive,
+                "sum", na.rm = TRUE) / 1e6),
+  
+  potential_cropland_expansion_outside_cl_Mha =
+    pull(global(r_potential_cropland_expansion_outside_croplands_ha_perpix_positive,
+                "sum", na.rm = TRUE) / 1e6),
+  
+  potential_cropland_expansion_cl_mask_Mha =
+    pull(global(r_potential_cropland_expansion_croplandmask_ha_perpix_positive,
+                "sum", na.rm = TRUE) / 1e6),
+  
+  Protein_from_AGB_original_mmt =
+    pull(global(r_protein_from_AGB_kg_perpix,
+                "sum", na.rm = TRUE) / 1e9),
+  
+  Protein_from_AGB_decrease_mmt =
+    pull(global(r_protein_fromAGB_decrease_basedOnSI_mt_perpix_positive,
+                "sum", na.rm = TRUE) / 1e6),
+  
+  Protein_from_AGB_optimised_mmt =
+    pull(global(r_optimized_grazing_protein_kg_perpix_positive,
+                "sum", na.rm = TRUE) / 1e9),
+  
+  Original_crop_protein_production_mmt =
+    pull(global(r_prot_allcrops_sum_mt_perpix,
+                "sum", na.rm = TRUE) / 1e6),
+  
+  Optimised_crop_protein_mmt =
+    pull(global(r_optimised_protein_crops_mt_perpix_positive,
+                "sum", na.rm = TRUE) / 1e6),
+  
+  Optimised_combined_protein_mmt =
+    pull(global(r_optimised_combined_protein_yield_kg_perpix_positive,
+                "sum", na.rm = TRUE) / 1e9)
+)
+
+df_SI_positive <- df_SI_positive |>
+  mutate(across(where(is.numeric), ~ round(.x, 2)))
+
+write_csv(
+  df_SI_positive,
+  file.path(out_dir_s12, "S12_summary_SI_thresholds_from_scratch.csv")
+)
+out_dir_s12 <- here(
+  "Supplementary_materials-revised",
+  "Figures_supplementary",
+  "S12_clean_from_scratch"
+)
+#read csv back in to check
+df_SI_positive <- read_csv(
+  file.path(out_dir_s12, "S12_summary_SI_thresholds_from_scratch.csv"),
+  show_col_types = FALSE
+)
+
+df_SI_positive |> filter(SI_class %in% c(0, 33, 75, 99))
+#just check the actual table (this variable above), the console prints cannot give everything
+
+#   SI_class Current_grazingland_area_total_Mha Current_cropland_area_total…¹ Current_agricultural…² SI_based_unrestricte…³ SI_based_restricted_…⁴ potential_cropland_e…⁵ potential_cropland_e…⁶ potential_cropland_e…⁷
+#      <dbl>                              <dbl>                         <dbl>                  <dbl>                  <dbl>                  <dbl>                  <dbl>                  <dbl>                  <dbl>
+# 1       33                              3205.                         1007.                  4188.                  5353.                  2217.                  1375.                  351.                   1025.
+# 2       75                              3205.                         1007.                  4188.                   646.                   397.                   178.                   25.2                   152.
+# # ℹ abbreviated names: ¹​Current_cropland_area_total_Mha, ²​Current_agricultural_total_area_Mha, ³​SI_based_unrestricted_cropland_Mha, ⁴​SI_based_restricted_max_cropland_Mha, ⁵​potential_cropland_expansion_Mha,
+# #   ⁶​potential_cropland_expansion_outside_cl_Mha, ⁷​potential_cropland_expansion_cl_mask_Mha
+# # ℹ 6 more variables: Protein_from_AGB_original_mmt <dbl>, Protein_from_AGB_decrease_mmt <dbl>, Protein_from_AGB_optimised_mmt <dbl>, Original_crop_protein_production_mmt <dbl>, Optimised_crop_protein_mmt <dbl>,
+# #   Optimised_combined_protein_mmt <dbl>
+
+
+
+
+
+df_SI_positive |>
+  filter(SI_class %in% c(1, 33, 75, 99)) |>
+  select(SI_class, Protein_from_AGB_original_mmt, Protein_from_AGB_optimised_mmt,
+         Original_crop_protein_production_mmt, Optimised_crop_protein_mmt,
+         Optimised_combined_protein_mmt) |>
+  mutate(pct_vs_baseline = (Optimised_combined_protein_mmt /
+           (Protein_from_AGB_original_mmt + Original_crop_protein_production_mmt) - 1) * 100)
+
+
+
+#   SI_class Protein_from_AGB_original_mmt Protein_from_AGB_optimised_mmt Original_crop_protein_pr…¹ Optimised_crop_prote…² Optimised_combined_p…³ pct_vs_baseline
+#      <dbl>                         <dbl>                          <dbl>                      <dbl>                  <dbl>                  <dbl>           <dbl>
+# 1        1                          9.62                           1.24                       317.                   669.                   670.       105.     
+# 2       33                          9.62                           3.73                       317.                   578.                   582.        78.1    
+# 3       75                          9.62                           8.82                       317.                   359.                   368.        12.5    
+# 4       99                          9.62                           9.62                       317.                   317.                   327.         0.00306
+# # ℹ abbreviated names: ¹​Original_crop_protein_production_mmt, ²​Optimised_crop_protein_mmt, ³​Optimised_combined_protein_mmt
+```
+
+
+
+
+```{r}
+
+# Area line graph
+
+df_rounded_positive <- df_SI_positive |>
+  dplyr::select(-Protein_from_AGB_decrease_mmt) |>
+  rename(
+    "Current grazingland area" = Current_grazingland_area_total_Mha,
+    "Current cropland area" = Current_cropland_area_total_Mha,
+    "Current agricultural area" = Current_agricultural_total_area_Mha,
+    "SI based unrestricted cropland" = SI_based_unrestricted_cropland_Mha,
+    "SI based restricted cropland" = SI_based_restricted_max_cropland_Mha,
+    "Potential cropland expansion" = potential_cropland_expansion_Mha,
+    "Potential cropland expansion outside cropland" = potential_cropland_expansion_outside_cl_Mha,
+    "Potential cropland expansion on grid cell containing cropland" = potential_cropland_expansion_cl_mask_Mha,
+    "Original protein from AGB" = Protein_from_AGB_original_mmt,
+    "Optimised protein from AGB" = Protein_from_AGB_optimised_mmt,
+    "Original crop protein production" = Original_crop_protein_production_mmt,
+    "Optimised crop protein" = Optimised_crop_protein_mmt,
+    "Optimised combined protein" = Optimised_combined_protein_mmt
+  )
+
+Mha_columns <- c(
+  "Current grazingland area",
+  "Current cropland area",
+  "SI based restricted cropland",
+  "Potential cropland expansion",
+  "Potential cropland expansion outside cropland"
+)
+
+df_SI_long_Mha_positive <- df_rounded_positive |>
+  dplyr::select(SI_class, all_of(Mha_columns)) |>
+  pivot_longer(
+    cols = -SI_class,
+    names_to = "Variable",
+    values_to = "Value"
+  )
+
+plt_s12_area <- ggplot(
+  df_SI_long_Mha_positive |> filter(SI_class > 0),
+  aes(
+    x = SI_class,
+    y = Value,
+    color = Variable,
+    linetype = Variable
+  )
+) +
+  geom_line(linewidth = 0.7) +
+  scale_x_continuous(
+    breaks = seq(0, 100, 10),
+    minor_breaks = seq(0, 100, 5),
+    name = "SI threshold"
+  ) +
+  scale_y_continuous(name = "Area, million hectares") +
+  scale_color_manual(
+    values = c(
+      "Current grazingland area" = "grey35",
+      "Current cropland area" = "grey60",
+      "SI based restricted cropland" = "#0072B2",
+      "Potential cropland expansion" = "#009E73",
+      "Potential cropland expansion outside cropland" = "#D55E00"
+    )
+  ) +
+  scale_linetype_manual(
+    values = c(
+      "Current grazingland area" = "dotted",
+      "Current cropland area" = "dashed",
+      "SI based restricted cropland" = "solid",
+      "Potential cropland expansion" = "solid",
+      "Potential cropland expansion outside cropland" = "solid"
+    )
+  ) +
+  labs(
+    title = "a",
+    subtitle = "Agricultural land availability for crop production"
+  ) +
+  guides(
+    color = guide_legend(title = NULL),
+    linetype = guide_legend(title = NULL)
+  ) +
+  theme_classic() +
+  theme(
+    text = element_text(size = 8),
+    plot.title = element_text(face = "bold", size = 10),
+    legend.position = "bottom"
+  )
+
+plt_s12_area
+
+```
+
+
+
+
+```{r}
+
+# Protein line graph
+
+prot_columns <- c(
+  "Original protein from AGB",
+  "Original crop protein production",
+  "Optimised protein from AGB",
+  "Optimised crop protein",
+  "Optimised combined protein"
+)
+
+df_SI_long_protein_positive <- df_rounded_positive |>
+  dplyr::select(SI_class, all_of(prot_columns)) |>
+  pivot_longer(
+    cols = -SI_class,
+    names_to = "Variable",
+    values_to = "Value"
+  )
+
+plt_s12_protein <- ggplot(
+  df_SI_long_protein_positive |> filter(SI_class > 0),
+  aes(
+    x = SI_class,
+    y = Value,
+    color = Variable,
+    linetype = Variable
+  )
+) +
+  geom_line(linewidth = 0.7) +
+  scale_x_continuous(
+    breaks = seq(0, 100, 10),
+    minor_breaks = seq(0, 100, 5),
+    name = "SI threshold"
+  ) +
+  scale_y_continuous(name = "Protein, million metric tons") +
+  scale_color_manual(
+    values = c(
+      "Original protein from AGB" = "grey35",
+      "Original crop protein production" = "grey60",
+      "Optimised protein from AGB" = "#CC79A7",
+      "Optimised crop protein" = "#E69F00",
+      "Optimised combined protein" = "#0072B2"
+    )
+  ) +
+  scale_linetype_manual(
+    values = c(
+      "Original protein from AGB" = "dotted",
+      "Original crop protein production" = "dashed",
+      "Optimised protein from AGB" = "solid",
+      "Optimised crop protein" = "solid",
+      "Optimised combined protein" = "solid"
+    )
+  ) +
+  labs(
+    title = "b",
+    subtitle = "Total protein production based on SI thresholds"
+  ) +
+  guides(
+    color = guide_legend(title = NULL),
+    linetype = guide_legend(title = NULL)
+  ) +
+  theme_classic() +
+  theme(
+    text = element_text(size = 8),
+    plot.title = element_text(face = "bold", size = 10),
+    legend.position = "bottom"
+  )
+
+plt_s12_protein
+
+```
+
+
+
+
+```{r}
+
+# Maps: cropland expansion if SI >= 33 and SI >= 75
+
+r_cl_expansion_SI33 <- r_cropland_expansion_percent_positive_Inf_handled[["CLexp_percent_ge33"]]
+r_cl_expansion_SI75 <- r_cropland_expansion_percent_positive_Inf_handled[["CLexp_percent_ge75"]]
+
+names(r_cl_expansion_SI33) <- "Cropland expansion when SI >= 33"
+names(r_cl_expansion_SI75) <- "Cropland expansion when SI >= 75"
+
+# Project rasters and boundaries for plotting
+r_cl_expansion_SI33_proj <- project(r_cl_expansion_SI33, "ESRI:54030", mask = TRUE)
+r_cl_expansion_SI75_proj <- project(r_cl_expansion_SI75, "ESRI:54030", mask = TRUE)
+
+reg_wgs_simple_proj <- st_transform(reg_wgs_simple, "ESRI:54030")
+
+# Palette
+pal_cl_expansion <- c(
+  "grey75",
+  scico(n = 7, palette = "nuuk", direction = -1)
+)
+
+
+
+pal_cl_expansion <- c(
+  "#2B6CB0",
+  "#BDBDBD",
+  "#FFF7BC", 
+  "#D9F0A3", 
+  "#ADDD8E",
+  "#78C679",
+  "#31A354",
+  "#006837"
+)
+
+breakvals_cl_expansion <- c(
+  -999,
+  -0.00001,
+  0.00001,
+  10,
+  25,
+  50,
+  75,
+  100,
+  Inf
+)
+
+breaknames_cl_expansion <- c(
+  "New cropland",
+  "No change",
+  "0-10",
+  "10-25",
+  "25-50",
+  "50-75",
+  "75-100",
+  ">100"
+)
+
+
+make_cl_expansion_map <- function(r, panel_label = "") {
+  
+  tm_shape(r, raster.downsample = FALSE) +
+    tm_raster(
+      col.scale = tm_scale_intervals(
+        values = pal_cl_expansion,
+        breaks = breakvals_cl_expansion,
+        labels = breaknames_cl_expansion,
+        value.na = "transparent"
+      ),
+      col.legend = tm_legend(
+        title = "Cropland expansion [%]",
+        orientation = "horizontal"
+      )
+    ) +
+    tm_shape(reg_wgs_simple_proj) +
+    tm_borders(col = "grey30", lwd = 0.35) +
+    tm_title(
+      panel_label,
+      position = c("left", "top"),
+      size = 1.1
+    ) +
+    tm_layout(
+      frame = FALSE,
+      legend.outside = TRUE,
+      legend.outside.position = "bottom",
+      legend.bg.color = "white",
+      bg.color = "transparent",
+      outer.bg.color = "transparent"
+    )
+}
+
+plt_s12_map_33 <- make_cl_expansion_map(
+  r_cl_expansion_SI33_proj,
+  panel_label = ""
+)
+
+plt_s12_map_75 <- make_cl_expansion_map(
+  r_cl_expansion_SI75_proj,
+  panel_label = ""
+)
+
+plt_s12_map_33
+plt_s12_map_75
+
+```
+
+
+
+```{r}
+
+# panels
+
+ggsave(
+  filename = file.path(out_dir_s12, "S12a_area_linegraph.png"),
+  plot = plt_s12_area,
+  width = 6.7,
+  height = 3.7,
+  units = "in",
+  dpi = 500
+)
+
+ggsave(
+  filename = file.path(out_dir_s12, "S12b_protein_linegraph.png"),
+  plot = plt_s12_protein,
+  width = 6.7,
+  height = 3.7,
+  units = "in",
+  dpi = 500
+)
+
+tmap_save(
+  plt_s12_map_33,
+  filename = file.path(out_dir_s12, "S12c_cropland_expansion_SI33.png"),
+  width = 6.7,
+  height = 3.7,
+  units = "in",
+  dpi = 500,
+  bg = "transparent"
+)
+
+tmap_save(
+  plt_s12_map_75,
+  filename = file.path(out_dir_s12, "S12d_cropland_expansion_SI75.png"),
+  width = 6.7,
+  height = 3.7,
+  units = "in",
+  dpi = 500,
+  bg = "transparent"
+)
+
+```
+
+
+
+```{r}
+# Separate legend PNG for cropland expansion maps
+df_cl_expansion_legend <- tibble(
+  label = c(
+    "No change",
+    "0-10",
+    "10-25",
+    "25-50",
+    "50-75",
+    "75-100",
+    ">100",
+    "New cropland"
+  ),
+  col = c(
+    "#BDBDBD",
+    "#FFF7BC", 
+    "#D9F0A3",
+    "#ADDD8E",
+    "#78C679", 
+    "#31A354",
+    "#006837", 
+    "#2B6CB0" 
+  )
+) |>
+  mutate(id = row_number())
+
+plt_cl_expansion_legend <- ggplot(df_cl_expansion_legend) +
+  geom_rect(
+    aes(
+      xmin = id - 1,
+      xmax = id,
+      ymin = 0,
+      ymax = 1,
+      fill = col
+    ),
+    color = NA
+  ) +
+  scale_fill_identity() +
+  scale_x_continuous(
+    breaks = df_cl_expansion_legend$id - 0.5,
+    labels = df_cl_expansion_legend$label,
+    expand = c(0, 0)
+  ) +
+  scale_y_continuous(expand = c(0, 0)) +
+  coord_cartesian(clip = "off") +
+  labs(x = NULL, y = NULL) +
+  theme_void() +
+  theme(
+    axis.text.x = element_text(
+      size = 8,
+      color = "black",
+      margin = margin(t = 3)
+    ),
+    plot.margin = margin(2, 2, 10, 2)
+  )
+
+plt_cl_expansion_legend
+
+ggsave(
+  filename = file.path(out_dir_s12, "S12_cropland_expansion_legend_custom.png"),
+  plot = plt_cl_expansion_legend,
+  width = 6.2,
+  height = 0.6,
+  units = "in",
+  dpi = 500,
+  bg = "transparent"
+)
+
+
+```

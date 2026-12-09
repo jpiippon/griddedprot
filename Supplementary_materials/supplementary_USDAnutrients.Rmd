@@ -1,0 +1,950 @@
+USDA nutrients
+
+! Vois laskea sittenkin per 100g of product --> ei per protein?
+! tai aina jos täytetään > 0% jonkun aineen suositellusta saannista, saa arvon 1, muuten arvon 0? --> ei ehkä hyvä tapa
+
+# Explanations
+
+```{r}
+# food.csv:
+# fdc_id: Elintarvikkeen yksilöllinen tunniste USDA:n tietokannassa.
+# data_type: Elintarvikkeen tyyppi (esim. raaka, jalostettu).
+# description: Elintarvikkeen kuvaus.
+# food_category_id: Elintarvikkeen kategorian tunniste.
+
+# food_nutrient.csv:
+# id: Yksilöllinen tunniste tässä taulukossa, ei yhdistämiseen.
+# fdc_id: Viittaus food.csv-taulukon fdc_id-sarakeeseen.
+# nutrient_id: Viittaa ravintoaineeseen nutrient.csv-taulukossa.
+# amount: Ravintoaineen määrä elintarvikkeessa per 100g.
+# data_points, derivation_id, min, max, median, footnote, min_year_acquired: Lisätietoja ravintoainetietojen alkuperästä ja varianssista, jotka eivät välttämättä ole tarpeellisia perusanalyysille.
+# nutrient.csv:
+# id: Ravintoaineen yksilöllinen tunniste, joka yhdistetään food_nutrient.csv-taulukon nutrient_id-sarakeeseen.
+# name: Ravintoaineen nimi (esim. Proteiini, Rauta).
+# unit_name: Ravintoaineen yksikkö (esim. mg, g).
+# nutrient_nbr, rank: Lisätietoja ravintoaineiden järjestelystä ja priorisoinnista.
+
+
+
+#complete_food_nutrient$name |> unique()
+
+# relevant_nutrients <- c(
+#   # Makroravinteet ja energialähteet
+#   "Protein", "Total lipid (fat)", "Carbohydrate, by difference", "Energy",
+#   "Fiber, total dietary", "Sugars, Total",
+#   
+#   # Kivennäisaineet
+#   "Calcium, Ca", "Iron, Fe", "Magnesium, Mg", "Phosphorus, P",
+#   "Potassium, K", "Sodium, Na", "Zinc, Zn", "Copper, Cu", 
+#   "Manganese, Mn", "Selenium, Se", "Iodine, I",
+# 
+#   # Vitamiinit
+#   "Vitamin C, total ascorbic acid", "Thiamin", "Riboflavin", "Niacin",
+#   "Pantothenic acid", "Vitamin B-6", "Folate, total", "Choline, total",
+#   "Vitamin B-12", "Vitamin A, RAE", "Vitamin E (alpha-tocopherol)", 
+#   "Vitamin D (D2 + D3)", "Vitamin K (phylloquinone)",
+# 
+#   # Rasvahapot
+#   "Fatty acids, total saturated", "Fatty acids, total monounsaturated",
+#   "Fatty acids, total polyunsaturated", "Fatty acids, total trans",
+# 
+#   # Aminohapot (esimerkki, lisää tarvittaessa)
+#   "Isoleucine", "Leucine", "Lysine", "Methionine", "Cysteine","Histidine",
+#   "Phenylalanine", "Tyrosine", "Threonine", "Tryptophan", "Valine", "Arginine",
+#   "Alanine", "Aspartic acid", "Glutamic acid", "Glycine", "Proline", "Serine"
+# )
+
+# filter only relevant nutrients
+# complete_food_nutrient <- complete_food_nutrient %>%
+#   filter(name %in% relevant_nutrients)
+```
+
+
+# Data
+
+```{r include=FALSE}
+# data
+food <- read_csv(here("Data", "Input", "usda", "food.csv"))
+food_nutrient <- read_csv(here("Data", "Input", "usda", "food_nutrient.csv"))
+nutrient <- read_csv(here("Data", "Input", "usda", "nutrient.csv"))
+
+names(food) # "fdc_id"           "data_type"        "description"      "food_category_id"  "publication_date"
+names(food_nutrient) #"id" "fdc_id" "nutrient_id" "amount""data_points" "derivation_id" "min" "max" "median" "footnote" "min_year_acquired"
+names(nutrient)  # "id" "name" "unit_name" "nutrient_nbr" "rank"    
+
+# Yhdistä food ja food_nutrient fdc_id:n perusteella
+food_details <- left_join(food, food_nutrient, by = "fdc_id") # dim 154901     15
+
+# Yhdistä edellinen tulos nutrient-tiedostoon nutrient_id:n perusteella
+complete_food_nutrient <- left_join(food_details, nutrient, by = c("nutrient_id" = "id"))
+
+
+# Filter by data type
+complete_food_nutrient <- complete_food_nutrient %>%
+  filter(data_type %in% c("foundation_food")) |> #!!!
+  
+  # filter out kj since we use kcal
+  filter(unit_name != "kJ") 
+
+
+
+# delete unnecessary columns
+complete_food_nutrient <- complete_food_nutrient %>%
+  select(-data_type, -data_points, -derivation_id, -footnote, -min_year_acquired,
+         -id, -nutrient_id, # maybe not needed?
+         -nutrient_nbr, -rank, -food_category_id, -publication_date,
+         
+         -min, -max, -median) # min max median often NA
+
+#glimpse(complete_food_nutrient)
+#complete_food_nutrient$name |> unique()
+
+test <- complete_food_nutrient$name |> unique() |> tibble()
+# View(test)
+
+```
+
+
+# Recommended intakes
+
+Average requirement from
+https://www.sciencedirect.com/science/article/pii/S2161831322002782?via%3Dihub#tbl3
+
+```{r}
+# -------------------------------------------------------------- recommendations
+
+# allen_table2 <-
+#   read_xlsx(here("Revision","Micronutrients", "AllenTable2.xlsx"))
+# no need column   protein_g_kg_d = c(0.66, 0.66),
+
+# Luodaan tibble annetuista tiedoista
+allen_table2 <- tibble(
+  proteins_and_vitamins = c("Males_25_50_y", "Females_25_50_y"),
+  vitamin_A_ug_rae = c(570, 490),
+  vitamin_C_mg = c(90, 80),
+  vitamin_D_ug = c(10, 10),
+  vitamin_E_mg_tocopherol = c(12, 12),
+  thiamin_mg = c(1, 0.9),
+  riboflavin_mg = c(1.3, 1.3),
+  niacin_mg = c(12, 11),
+  vitamin_B_6_mg = c(1.5, 1.3),
+  folate_ug_dfe = c(250, 250),
+  vitamin_B_12_ug = c(2, 2),
+  pantothenic_acid_mg = c(4, 4),
+  biotin_mg = c(32, 32),
+  choline_mg = c(320, 320),
+  calcium_mg = c(750, 750),
+  phosphorus_mg = c(580, 580),
+  chromium_ug = c(28, 20),
+  copper_ug = c(700, 700),
+  fluoride_mg = c(2.72, 2.32),
+  manganese_mg = c(2.4, 2.4),
+  molybdenum_ug = c(34, 34),
+  iodine_ug = c(95, 95),
+  iron_high_absorption_mg = c(6, 7), # should be used for animals
+ # iron_moderate_absorption_mg = c(9.6, 11.2),
+  iron_low_absorption_mg = c(19.2, 22.4), # should be used for crops
+  magnesium_mg = c(350, 265),
+  selenium_ug = c(45, 45),
+  zinc_refined_diet_mg = c(7.5, 6.2), # should be used for animals
+#  zinc_semi_refined_mg = c(9.3, 7.6),
+#  zinc_semi_unrefined_mg = c(11, 8.9),
+  zinc_unrefined_diet_mg = c(12.7, 10.2) # should be used for crops
+)
+
+
+
+# Calculate mean for each columb
+allen_table2_mean <- allen_table2 |> 
+  dplyr::select(-proteins_and_vitamins) |>
+  summarise(across(everything(), \(x) mean(x, na.rm = TRUE))) |> 
+  pivot_longer(everything(), names_to = "nutrient", values_to = "AR_value")
+
+
+# add Unit col
+allen_table2_mean <- allen_table2_mean %>%
+  mutate(
+    Unit = case_when(
+      str_detect(nutrient, "_ug") ~ "UG",
+      str_detect(nutrient, "_mg") ~ "MG",
+      str_detect(nutrient, "_g") ~ "G",
+      TRUE ~ "Other"
+    )
+  )
+
+# Convert everything to milligrams
+allen_table2_mean <-
+  allen_table2_mean |>
+  mutate(recommendation_mg = case_when(
+    Unit == "UG" ~ AR_value / 1000,
+    Unit == "G" ~ AR_value * 1000,
+    TRUE ~ AR_value
+  )) |> 
+  mutate(Unit_new = "MG")
+
+
+
+
+# -------------------------------------------------------------- EFSA recommendations
+# Additional recommendations from ESFA
+esfa_recommendations <- tibble(
+  nutrient = c("Sodium", "Vitamin K", "Dietary fibre", "Potassium", "Protein"),
+  value = c(2, 70, 25, 3500, 40.92), # Protein value AR 0.66 * 62 kg
+  unit = c("g/d", "ug/d", "g/d", "mg/d", "g/d")
+)
+
+# Converting all units to mg for consistency
+esfa_recommendations <- esfa_recommendations %>%
+  mutate(
+    recommendation_mg  = case_when(
+      unit == "ug/d" ~ value / 1000, 
+      unit == "g/d" ~ value * 1000,
+      TRUE ~ value
+    ),
+    Unit_new = "MG"
+  ) |> 
+  dplyr::select(-value, - unit)
+
+
+
+esfa_recommendations |> names() # "nutrient"          "recommendation_mg"
+allen_table2_mean |> names() # "nutrient"          "AR_value"          "Unit"              "recommendation_mg" "Unit_new"  
+
+
+
+
+
+# Merging with existing recommendations DataFrame using nutrient and recommendation_mg
+complete_recommendations <- 
+  full_join(allen_table2_mean, esfa_recommendations, by = c("nutrient", "recommendation_mg", "Unit_new")) |> 
+  dplyr::select(nutrient, recommendation_mg, Unit_new) 
+
+
+
+
+
+
+
+# Create a lookup table for USDA names and Allen et al. names
+name_lookup <- tibble(
+  usda_name = c(
+    "Vitamin A, RAE", "Vitamin C, total ascorbic acid", "Vitamin D (D2 + D3)",
+    "Vitamin E (alpha-tocopherol)", "Thiamin", "Riboflavin", "Niacin",
+    "Vitamin B-6", "Folate, total", "Vitamin B-12", "Pantothenic acid",
+    "Biotin", "Choline, total", "Calcium, Ca", "Phosphorus, P",
+    "Chromium", "Copper, Cu", "Fluoride",
+    "Manganese, Mn", "Molybdenum, Mo", "Iodine, I",
+    "Iron, Fe", 
+    "Magnesium, Mg", "Selenium, Se", "Zinc, Zn",
+    "Sodium, Na", "Vitamin K (phylloquinone)", "Fiber, total dietary", "Potassium, K",
+    "Protein"
+  ),
+  name_in_my_table = c(
+    "vitamin_A_ug_rae", "vitamin_C_mg", "vitamin_D_ug",
+    "vitamin_E_mg_tocopherol", "thiamin_mg", "riboflavin_mg", "niacin_mg",
+    "vitamin_B_6_mg", "folate_ug_dfe", "vitamin_B_12_ug", "pantothenic_acid_mg",
+    "biotin_mg", "choline_mg", "calcium_mg", "phosphorus_mg",
+    "chromium_ug", "copper_ug", "fluoride_mg",
+    "manganese_mg", "molybdenum_ug", "iodine_ug",
+    "iron_moderate_absorption_mg",
+    "magnesium_mg", "selenium_ug", "zinc_unrefined_diet_mg",
+    "Sodium", "Vitamin K", "Dietary fibre", "Potassium",
+    "Protein"
+  )
+)
+
+
+
+
+# Join the lookup table with complete_recommendations
+complete_recommendations <- complete_recommendations %>%
+  full_join(name_lookup, by = c("nutrient" = "name_in_my_table")) %>%
+  dplyr::select(usda_name, recommendation_mg)
+
+
+
+
+# Luo tibble lisäarvoista käyttäen tarkkoja USDA:n nimiä
+df_additionals <- tibble(
+  usda_name = c("Iron, Fe", "Iron, Fe", "Zinc, Zn", "Zinc, Zn"),
+  recommendation_mg = c(
+    allen_table2_mean |> filter(nutrient == "iron_high_absorption_mg") |> pull(recommendation_mg),
+    allen_table2_mean |> filter(nutrient == "iron_low_absorption_mg") |> pull(recommendation_mg),
+
+    allen_table2_mean |> filter(nutrient == "zinc_refined_diet_mg") |> pull(recommendation_mg),
+    allen_table2_mean |> filter(nutrient == "zinc_unrefined_diet_mg") |> pull(recommendation_mg)),
+  source_type = c("ASF", "PSF", "ASF", "PSF")
+)
+
+# Yhdistä tämä lisätieto complete_recommendations-tietorakenteeseen
+complete_recommendations <- complete_recommendations %>%
+  bind_rows(df_additionals) %>%
+  mutate(
+    recommendation_mg_ASF = if_else(source_type == "ASF", recommendation_mg, NA_real_),
+    recommendation_mg_PSF = if_else(source_type == "PSF", recommendation_mg, NA_real_)
+  )
+
+
+
+
+
+
+#View(complete_recommendations)
+```
+
+
+
+# Select essential nutrients & vitamins, convert to milligrams (MG)
+
+```{r}
+
+# These are the ones where recommended intakes are available
+complete_food_nutrient_filtered <- complete_food_nutrient %>%
+  filter(name %in% name_lookup$usda_name) # from recommended intake table
+
+# Luodaan kaikki yhdistelmät jokaiselle kuvaus-ravintoainepareille
+complete_food_nutrient_filtered <- complete_food_nutrient_filtered %>%
+  complete(description, 
+           name = name_lookup$usda_name, fill = list(amount = 0))
+
+
+
+
+
+
+
+# --------------------------------------------------------- harmonize units
+
+# Muuntaa yksiköt mikrogrammoiksi
+complete_food_nutrient_harmonized_units <- 
+  complete_food_nutrient_filtered %>%
+  mutate(
+    # Muuntaa grammat milligrammoiksi
+    amount = case_when(
+      unit_name == "G" ~ amount * 1e3, # these are USDAs units
+      unit_name == "MG" ~ amount * 1,
+      unit_name == "UG" ~ amount / 1e3,
+      TRUE ~ amount
+    ),
+    # Päivitä yksikkönimikkeet milligrammoiksi, jos ne on muunnettu
+    unit_name = case_when(
+      unit_name %in% c("G", "MG", "UG") ~ "MG",
+      TRUE ~ unit_name
+    )
+  )
+
+
+
+
+
+
+# test with one product
+# test_filtered <- complete_food_nutrient_harmonized_units %>%
+#   filter(description == "Hummus, commercial") #
+# complete_food_nutrient |> filter(description == "Hummus, commercial")
+# complete_food_nutrient_harmonized_units |> filter(description == "Hummus, commercial")
+
+
+#View(test_filtered)
+#complete_food_nutrient |> select(description) |> unique() 
+
+
+
+# --------------------------------------------------------- combine
+# Join filtered_food_nutrient_usda with complete_recommendations
+food_nutrient_with_recommendations <- complete_food_nutrient_harmonized_units %>%
+  left_join(complete_recommendations, by = c("name" = "usda_name")) 
+
+
+
+```
+
+
+# Calculate the percentage of recommended daily intake
+
+Both in 100g of product & in 100g of protein
+
+```{r}
+# Calculate the percentage of recommended daily intake
+food_nutrient_with_recommendations <- food_nutrient_with_recommendations %>%
+  mutate(
+    percent_of_recommendation = amount / recommendation_mg * 100
+  )
+# View(food_nutrient_with_recommendations)
+
+
+# --------------------------------------------------------- in 100g of protein
+# laske paljonko ravinteita on 100g proteiinia (nyt siis paljonko 100 g:ssa tuotetta)
+protein_content <- food_nutrient_with_recommendations %>%
+  filter(name == "Protein") %>%
+  mutate(one_g_protein_to_g_product = 100 / (amount / 1000)) %>%  # amount-sarake muunnetaan MG:stä G:ksi
+  dplyr::select(fdc_id,description, one_g_protein_to_g_product)  
+# so 1 g of protein equals roughly X g of product (e.g. 5g)
+# Thus, in 100g of protein there is same amount of nutrients as in 500g of ASF product
+# we get amount of nutrients when we multiply nutritient amounts by * one_g_protein_to_g_product
+
+# Yhdistä laskettu tieto takaisin alkuperäiseen datasettiin
+food_nutrient_with_recommendations <- food_nutrient_with_recommendations %>%
+  left_join(protein_content) |> 
+  # Täytetään NA arvot one_g_protein_to_g_product sarakkeessa
+  mutate(one_g_protein_to_g_product = case_when(
+    amount == 0 ~ 0,
+    TRUE ~ one_g_protein_to_g_product
+  )) |> 
+  # del Inf values
+  mutate(one_g_protein_to_g_product = if_else(is.infinite(one_g_protein_to_g_product), 0, one_g_protein_to_g_product))
+
+
+# Tee uusi sarake amount_per100g_protein kuvastaa arvoja per 100g proteiinia
+food_nutrient_with_recommendations <-
+  food_nutrient_with_recommendations |> 
+  mutate(
+    amount_in_mg_per100g_protein =  amount * one_g_protein_to_g_product,
+    perc_of_recommendation_per100g_protein = 100*amount_in_mg_per100g_protein / recommendation_mg)
+
+
+# Filter out protein
+food_nutrient_with_recommendations <- 
+  food_nutrient_with_recommendations |> 
+  filter(name != "Protein")
+
+
+```
+
+
+# Find raw meat and raw milk procuts 
+
+! katso ettei proteiini ole mukana
+
+
+```{r}
+# Etsi rivejä, jotka sisältävät liittyviä sanoja
+usda_meat_related <- food_nutrient_with_recommendations %>%
+  filter(str_detect(tolower(description), "meat|beef|veal|lamb|mutton|goat|steak|roast")) |> 
+  filter(!str_detect(tolower(description), 
+                     "pork|whale|seal|crab|pizza|cheese|milk|dairy|frankfurter|nuts|seeds|chicken|rice")) |> 
+  filter(!str_detect(tolower(description),
+                     "sausage|salami|meatballs"))
+# canned|frozen|processed|cheese|yogurt|cream|butter|smoked|dried|flavor|seasoning")) # no need now
+
+# filter out "Ham, sliced, pre-packaged,
+usda_meat_related <- usda_meat_related %>%
+  filter(!str_detect(tolower(description), "ham"))
+
+usda_meat_related$description |> unique() # 
+
+
+################## quick overview of nutrients
+# meat_average_nutrients <-
+# usda_meat_related |> 
+#   group_by(name) |>
+#   summarise(mean_amountMG = round(mean(amount), 2),
+#             mean_percent_of_recommendation = round(mean(percent_of_recommendation), 2))
+# meat_average_nutrients
+# 22757.64 mg of protein in 100g of meat -->  22.8g of protein in 100g of meat --> 228g per kg of meat
+# --> 228g in 1.4 kg of meat that includes bones (1/0.70) --> This is carcass weight and protein % would be 16% ( 227.5764/(1000/0.70))
+
+
+
+
+
+
+
+# ---------------------------------------------------------------- raw milk
+# Suodatetaan raakaan maitoon liittyvät tuotteet
+usda_milk_related <- food_nutrient_with_recommendations |> 
+   # Etsitään kaikki "milk" sisältävät kuvaukset
+  filter(str_detect(tolower(description), "milk|yogurt")) |> 
+  # Poistetaan prosessoidut tuotteet
+  filter(!str_detect(tolower(description), "cheese|yogurt|cream|butter|processed|flavored")) |> 
+  # poistetaan soy almond ja oat
+  filter(!str_detect(tolower(description), "soy|almond|oat")) 
+
+# Milk whole probably the most natural (but added vit D we must ignore)
+usda_milk_related <- usda_milk_related |> 
+  filter(str_detect(tolower(description), "milk, whole"))
+
+# if name == Vitamin D (D2 + D3) give value zero
+usda_milk_related <- usda_milk_related |> 
+  mutate(amount = case_when(
+    name == "Vitamin D (D2 + D3)" ~ 0,
+    TRUE ~ amount
+  ))
+  
+
+# Tulostetaan uniikit kuvaustekstit tarkastelua varten
+unique(usda_milk_related$description) # all have added vitamins
+
+
+
+
+# Combine with meat
+usda_meat_milk_related <-
+  bind_rows(usda_meat_related, usda_milk_related)
+
+# For iron and zinc, filter our rows where source is not ASF
+usda_meat_milk_related <- usda_meat_milk_related |> 
+  filter(
+    !(name %in% c("Iron, Fe", "Zinc, Zn") & (source_type == "PSF" | is.na(source_type)))
+  )
+
+
+
+
+
+
+meat_milk_average_nutrients <-
+  usda_meat_milk_related |> 
+  group_by(name) |> 
+  summarise(mean_amountMG = mean(amount, na.rm =T),
+            mean_percent_of_recommendation =
+              mean(percent_of_recommendation, na.rm = T),
+            
+            median_percent_of_recommendation =
+              median(percent_of_recommendation, na.rm =T),
+            
+            # Values in 100g of protein (Used mainly when creating facet maps)
+            mean_amount_in_mg_per100g_protein =
+              mean(amount_in_mg_per100g_protein, na.rm = T),
+            
+            mean_perc_of_recommendation_per100g_protein =
+              mean(perc_of_recommendation_per100g_protein, na.rm = T),
+            median_perc_of_recommendation_per100g_protein =
+              median(perc_of_recommendation_per100g_protein, na.rm = T)            )
+
+
+meat_milk_average_nutrients
+
+
+
+# lasketaan kaikkien ravintoaineiden summa
+#meat_milk_average_nutrients$mean_amountMG |> sum() #  sum not so useful
+meat_milk_average_nutrients$mean_percent_of_recommendation |> mean() # 11.7
+meat_milk_average_nutrients$mean_percent_of_recommendation |> median() # 3.1 
+
+# median
+meat_milk_average_nutrients$median_percent_of_recommendation |> mean() # 13.14
+#meat_milk_average_nutrients$median_percent_of_recommendation |> median() # 0
+
+# per 100g protein
+meat_milk_average_nutrients$mean_perc_of_recommendation_per100g_protein |> mean() # 68
+meat_milk_average_nutrients$mean_perc_of_recommendation_per100g_protein |> median() # 33
+
+meat_milk_average_nutrients$median_perc_of_recommendation_per100g_protein |> mean() # 57
+
+
+
+
+
+
+
+############################################################ example with meat products
+# Aggregoi ensin data keskiarvoihin (tai käytä jotain muuta sopivaa funktiota) ennen pivotointia
+# usda_meat_milk_aggregated <- usda_meat_milk_related %>%
+#   group_by(description, name) %>%
+#   summarise(percent_of_recommendation_avg = mean(percent_of_recommendation, na.rm = TRUE), .groups = 'drop')
+# # 
+# # # Pivotoi data leveämmäksi muotoon, yksi rivi per tuotekuvaus, ravintoaineet sarakkeina
+# usda_meat_milk_wide <- usda_meat_milk_aggregated %>%
+#   pivot_wider(
+#     names_from = name,
+#     values_from = percent_of_recommendation_avg,
+#     values_fill = list(percent_of_recommendation_avg = 0)  # Aseta puuttuvat arvot nollaksi
+#   )
+# # select only few important nutrients
+# usda_meat_milk_wide <-
+#   usda_meat_milk_wide |>
+#   dplyr::select("description", "Calcium, Ca", "Fiber, total dietary", "Iron, Fe", "Vitamin B-12")
+# 
+# 
+# # 2) calculate means for each nutrient (do not include first column)
+# usda_meat_milk_wide_avg <-
+#   usda_meat_milk_wide |>
+#   summarise(across(-description, mean, na.rm = TRUE))
+# 
+# # add column description which get value (ASF aggregate)
+# usda_meat_milk_wide_avg$description <- "ASF aggregate"
+# 
+# # capped so that whenever any value is > 100 it is set to 100
+# usda_meat_milk_wide_avg <- usda_meat_milk_wide_avg |>
+#   mutate(across(-description, ~ifelse(. > 100, 100, .))) # not the case here!
+# median across the cols
+
+```
+
+
+# Find raw crop products
+
+```{r}
+# Määritellään kasvilajit ja niiden vaihtoehtoiset nimet
+kasvi_lajit <- tibble(
+  primary_name = c("Wheat", "Rice", "Barley", "Maize", "Millet", "Sorghum", "Cassava",
+                   "Potato", "Sweet Potato", "Yams", "Bean", "Chickpea", "Cowpea",
+                   "Pigeon Pea", "Lentil", "Soybean", "Groundnut", "Coconut",
+                   "Banana", "Plantain", "Fruits, other", "Vegetables"),
+  alternatives = c("wheat|bread|flour", "rice", "barley", "maize|corn", 
+                   "millet|pearl millet|small millet", "sorghum", 
+                   "cassava|yuca|manioc", "potato", "sweet potato", 
+                   "yams", "bean|beans", "chickpea|garbanzo", 
+                   "cowpea|black-eyed pea", "pigeon pea|toor dal|Congo pea|gandule", 
+                   "lentil|pea", "soybean|soya", "groundnut|peanut", 
+                   "coconut", "banana", "plantain", 
+                   "mango|pineapple|papaya|avocado|guava|jackfruit|passion fruit|lychee|durian|rambutan|açaí|dragon fruit", 
+                   "broccoli|cauliflower|cabbage|spinach|lettuce|tomato|onion|carrot|pumpkin|squash|cucumber|pepper|eggplant|okra")
+)
+
+# Muodostetaan yksi suuri hakulause
+search_regex <- kasvi_lajit %>%
+  mutate(regex = alternatives) %>%
+  pull(regex) %>%
+  paste(collapse = "|")
+
+# Suodatetaan data käyttäen luotua hakulausetta
+usda_crop_related <- food_nutrient_with_recommendations %>%
+  filter(str_detect(tolower(description), search_regex))
+
+# Poistetaan lihaa ja muita ei-toivottuja osia sisältävät kuvaukset
+exclude_terms <- c("meat|beef|veal|lamb|mutton|goat|steak|roast|pork|whale|seal|crab|pizza|cheese|milk|dairy|frankfurter|nuts|seeds|chicken")
+usda_crop_related <- usda_crop_related %>%
+  filter(!str_detect(tolower(description), exclude_terms))
+
+# Poistetaan kuvaukset, jotka sisältävät prosessoidut tuotteet
+processed_terms <- c("canned|frozen|processed|oil|restaurant|rinsed|overripe|butter|cheese|milk|mushroom|juice")
+
+
+usda_crop_related <- usda_crop_related %>%
+  filter(!str_detect(tolower(description), processed_terms))
+
+# Tulostetaan uniikit kuvaustekstit tarkastelua varten
+unique(usda_crop_related$description) # aika hyvä!
+
+usda_crop_related <- usda_crop_related |> 
+  filter(
+    !(name %in% c("Iron, Fe", "Zinc, Zn") & source_type == "ASF")
+  )
+
+
+
+# ---------------------------------------------------------------- average nutrients
+crop_average_nutrients <-
+  usda_crop_related |> 
+  group_by(name) |>
+  summarise(mean_amountMG = mean(amount, na.rm = T),
+            mean_percent_of_recommendation = mean(percent_of_recommendation, na.rm = T),
+            median_percent_of_recommendation = median(percent_of_recommendation, na.rm = T),
+            
+            # Values in 100g of protein (Used mainly when creating facet maps)
+            mean_amount_in_mg_per100g_protein = mean(amount_in_mg_per100g_protein, na.rm = T),
+            mean_perc_of_recommendation_per100g_protein =
+              mean(perc_of_recommendation_per100g_protein, na.rm = T),
+            median_perc_of_recommendation_per100g_protein =
+              median(perc_of_recommendation_per100g_protein, na.rm = T)
+            )
+
+
+crop_average_nutrients
+
+
+
+
+
+# lasketaan kaikkien ravintoaineiden keskiarvot
+#crop_average_nutrients$mean_amountMG |> sum() #  4509.083
+crop_average_nutrients$mean_percent_of_recommendation |> mean() #  34.7
+crop_average_nutrients$mean_percent_of_recommendation |> median() #  10.4
+
+# median
+crop_average_nutrients$median_percent_of_recommendation |> mean() #  10.3
+#crop_average_nutrients$median_percent_of_recommendation |> median() #  0
+
+# per 100g protein
+crop_average_nutrients$mean_perc_of_recommendation_per100g_protein |> mean() # 367
+crop_average_nutrients$mean_perc_of_recommendation_per100g_protein |> median() #  169
+crop_average_nutrients$median_perc_of_recommendation_per100g_protein |> mean() #  133
+
+
+```
+
+# Recommended intakes - capped sums for aggregate products
+
+Cap for the aggregate products (i.e., when one Iron value for ASF aggregate)
+
+
+```{r}
+# "Each micronutrient’s contribution is capped at 100% of recommended intakes."
+
+# meat
+meat_milk_average_nutrients_capped <-
+  meat_milk_average_nutrients |> 
+  mutate(# per 100g of protein
+         avg_perc_of_recom_per100g_protein_capped_100 = 
+           ifelse(mean_perc_of_recommendation_per100g_protein > 100, 100,
+                  mean_perc_of_recommendation_per100g_protein),
+         
+         median_perc_of_recom_per100g_protein_capped_100 = 
+           ifelse(median_perc_of_recommendation_per100g_protein > 100, 100,
+                  median_perc_of_recommendation_per100g_protein)
+         )
+
+
+
+
+# crop
+crop_average_nutrients_capped <- 
+  crop_average_nutrients |>
+  mutate(# per 100g of protein
+         avg_perc_of_recom_per100g_protein_capped_100 = 
+           ifelse(mean_perc_of_recommendation_per100g_protein > 100, 100,
+                  mean_perc_of_recommendation_per100g_protein),
+         
+         median_perc_of_recom_per100g_protein_capped_100 =
+           ifelse(median_perc_of_recommendation_per100g_protein > 100, 100,
+                  median_perc_of_recommendation_per100g_protein)
+         )
+      
+         
+
+
+
+
+# 
+# 
+# # laske kummallekin sum, mean ja median
+# meat_milk_average_nutrients_capped_summary <-
+#   meat_milk_average_nutrients_capped |> 
+#   group_by(name) |>
+#   summarise(mean_percent_of_recommendation_capped100 = mean(mean_percent_of_recommendation_capped_100, na.rm = T),
+#             median_percent_of_recommendation_capped100 = median(mean_percent_of_recommendation_capped_100, na.rm = T),
+#             sum_percent_of_recommendation_capped100 = sum(mean_percent_of_recommendation_capped_100, na.rm = T)
+#             )
+# 
+# crop_average_nutrients_capped_summary <-
+#   crop_average_nutrients_capped |> 
+#   group_by(name) |>
+#   summarise(mean_percent_of_recommendation_capped100 = mean(mean_percent_of_recommendation_capped_100, na.rm = T),
+#             median_percent_of_recommendation_capped100 = median(mean_percent_of_recommendation_capped_100, na.rm = T),
+#             sum_percent_of_recommendation_capped100 = sum(mean_percent_of_recommendation_capped_100, na.rm = T)
+#             )
+
+
+
+# 1 average value for ASF and PSF in 100g of protein
+meat_milk_average_nutrients_capped |>
+  dplyr::select(avg_perc_of_recom_per100g_protein_capped_100) |>
+  pull() |>
+  mean() # 43 for ASF
+
+crop_average_nutrients_capped |>
+  dplyr::select(avg_perc_of_recom_per100g_protein_capped_100) |>
+  pull() |>
+  mean() #  71 for PSF
+
+
+meat_milk_average_nutrients_capped |>
+  dplyr::select(median_perc_of_recom_per100g_protein_capped_100) |>
+  pull() |>
+  mean() # 30 for ASF
+
+crop_average_nutrients_capped |>
+  dplyr::select(median_perc_of_recom_per100g_protein_capped_100) |>
+  pull() |>
+  mean() #  43 for PSF
+
+
+# median - mean AND median - median
+# meat_milk_average_nutrients_capped_summary$median_percent_of_recommendation_capped100 |> mean() # 13.1
+# 
+# crop_average_nutrients_capped_summary$median_percent_of_recommendation_capped100 |> mean() #  10.0
+
+```
+
+# Gather average nutrients
+
+1) in 100g of product (ASF and PSF)
+2) in 100g of protein (ASF and PSF)
+
+These will be mainly used when plotting figures where agb_prot and crop_prot are converted to different nutrients
+
+```{r}
+nutrients_avg_asf_psf <-
+  tibble(Nutrient = meat_milk_average_nutrients$name,
+         ASF_amountMG_in100g_product = meat_milk_average_nutrients$mean_amountMG,
+         PSF_amountMG_in100g_product = crop_average_nutrients$mean_amountMG,
+         
+         # in 100g of protein
+         ASF_amountMG_in100g_protein = meat_milk_average_nutrients$mean_amount_in_mg_per100g_protein,
+         PSF_amountMG_in100g_protein = crop_average_nutrients$mean_amount_in_mg_per100g_protein
+         )
+
+nutrients_avg_asf_psf
+
+# Write a csv 
+write_csv(nutrients_avg_asf_psf, here("Data", "input", "other", "nutrients_avg_asf_psf.csv"))
+
+# get that file
+# nutrients_avg_asf_psf <- read_csv(here("Data", "input", "other", "nutrients_avg_asf_psf.csv"))
+
+
+
+```
+
+# Also cleaned table for supplementary
+
+```{r}
+# For supplementary material (where numeric round to 5 decimals)
+nutrients_avg_asf_psf_rounded <-
+  nutrients_avg_asf_psf |>
+  mutate(ASF_amountMG_in100g_product = round(ASF_amountMG_in100g_product, 5),
+         PSF_amountMG_in100g_product = round(PSF_amountMG_in100g_product, 5)) |> 
+  dplyr::select(Nutrient, ASF_amountMG_in100g_product, PSF_amountMG_in100g_product)
+# View(nutrients_avg_asf_psf_rounded)
+
+# Combine with complete_recommendations
+nutrients_for_sm <-
+  nutrients_avg_asf_psf_rounded |>
+  left_join(complete_recommendations, by = c("Nutrient" = "usda_name")) |>
+  dplyr::select(Nutrient, recommendation_mg, ASF_amountMG_in100g_product, PSF_amountMG_in100g_product)
+
+#View(nutrients_for_sm)
+
+# Add how many % of recommendation provided by crops
+PSF_mean_perc_recommendation <- 
+  crop_average_nutrients |> 
+  dplyr::select(name, mean_percent_of_recommendation) |>
+  rename(PSF_mean_perc_of_recom = mean_percent_of_recommendation) |> 
+  mutate(PSF_mean_perc_of_recom = round(PSF_mean_perc_of_recom, 3))
+
+ASF_mean_perc_recommendation <- 
+  meat_milk_average_nutrients |> 
+  dplyr::select(name, mean_percent_of_recommendation) |>
+  rename(ASF_mean_perc_of_recom = mean_percent_of_recommendation) |>
+  mutate(ASF_mean_perc_of_recom = round(ASF_mean_perc_of_recom, 3))
+
+nutrients_for_sm <-
+  nutrients_for_sm |>
+  left_join(PSF_mean_perc_recommendation, by = c("Nutrient" = "name")) |>
+  left_join(ASF_mean_perc_recommendation, by = c("Nutrient" = "name"))
+
+
+# Complete cases
+nutrients_for_sm <- 
+  nutrients_for_sm |>
+  drop_na()
+
+
+
+# Write a csv -- we should actually rmv rows where Iron and Zinc have low or high abs
+write_csv(nutrients_for_sm, 
+          here("Data", "Supplementary", "nutrients_for_sm.csv"))
+
+# test also
+nutrients_for_sm_flextable <- nutrients_for_sm %>% 
+  flextable(., cwidth = 1)
+
+# Give more understandable but short names for table
+nutrients_for_sm_flextable <- 
+  nutrients_for_sm_flextable |>
+  flextable::set_header_labels(
+    Nutrient = "Nutrient",
+    recommendation_mg = "Recom.(mg)",
+    ASF_amountMG_in100g_product = "ASF (mg/100g)",
+    PSF_amountMG_in100g_product = "PSF (mg/100g)",
+    ASF_mean_perc_of_recom = "ASF (% of recom.)",
+    PSF_mean_perc_of_recom = "PSF (% of recom.)"
+  )
+
+# # Reduce padding and use autofit to adjust column width
+#digestibility_flextable <- flextable::autofit(digestibility_flextable)
+nutrients_for_sm_flextable <-
+  flextable::fontsize(nutrients_for_sm_flextable, size = 8)
+nutrients_for_sm_flextable
+
+# Save as a docx file
+flextable::save_as_docx(nutrients_for_sm_flextable,
+                        path = here("Data", "Supplementary", "nutrients_for_sm.docx"))
+
+
+
+
+```
+# Calculate medians
+
+```{r}
+# Calculate median values for ASF and PSF per of rec
+# filter out Fe and Zn: for ASF filter out Fe when value is 20.8
+# for ASF, whenignore when Zinc value is 11.45
+asf_med_clean <- nutrients_for_sm |>
+  filter(!(Nutrient == "Iron, Fe" & recommendation_mg > 10)) |>
+  filter(!(Nutrient == "Zinc, Zn" & recommendation_mg == 11.45)) 
+
+psf_med_clean <- nutrients_for_sm |>
+  filter(!(Nutrient == "Iron, Fe" & recommendation_mg < 10)) |>
+  filter(!(Nutrient == "Zinc, Zn" & recommendation_mg != 11.45)) 
+
+median(asf_med_clean$ASF_mean_perc_of_recom) #
+median(psf_med_clean$PSF_mean_perc_of_recom) # 11.3
+
+
+
+
+
+############ 6 micronutrients
+micronutrients_selected <-
+  c("Iron, Fe", "Zinc, Zn", "Calcium, Ca", "Folate, total", "Vitamin A, RAE", "Vitamin B-12")
+
+asf_med_clean |>
+  filter(Nutrient %in% micronutrients_selected) |> 
+  pull(ASF_mean_perc_of_recom) |>
+  median() # 17.1
+
+psf_med_clean |>
+  filter(Nutrient %in% micronutrients_selected) |> 
+  pull(PSF_mean_perc_of_recom) |>
+  median() # 10
+
+
+
+
+```
+# Pivot wider (only amount, not recommendation)
+
+create xlsx for meat items and one xlsx for crops
+
+```{r}
+# meat
+usda_meat_milk_related_cleaned <-
+  usda_meat_milk_related |> 
+  dplyr::select(description, name, amount) |>
+  group_by(description, name) |>
+  summarise(amount = mean(amount, na.rm = TRUE), .groups = "drop")
+
+usda_meat_milk_related_cleaned_wide <-
+  usda_meat_milk_related_cleaned |>
+  pivot_wider(names_from = name, values_from = amount) 
+
+
+# crops
+usda_crops_related_cleaned <-
+  usda_crop_related |> 
+  dplyr::select(description, name, amount) |>
+  group_by(description, name) |>
+  summarise(amount = mean(amount, na.rm = TRUE), .groups = "drop")
+
+usda_crops_related_cleaned_wide <-
+  usda_crops_related_cleaned |>
+  pivot_wider(names_from = name, values_from = amount)
+
+
+# Combine
+usda_nutrient_amounts_wide <-
+  bind_rows(usda_meat_milk_related_cleaned_wide, usda_crops_related_cleaned_wide) 
+
+# save excel to here("Data", "Supplementary")
+
+writexl::write_xlsx(usda_nutrient_amounts_wide, here("Data", "Supplementary", "usda_nutrient_amounts_wide.xlsx"))
+
+
+
+
+```
+

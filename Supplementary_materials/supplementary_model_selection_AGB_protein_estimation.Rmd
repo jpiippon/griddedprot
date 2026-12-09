@@ -1,0 +1,667 @@
+---
+title: "multivar_predict_protein_livestock_yield_from_si"
+author: "Gabriel Cramer"
+date: "14/06/2023"
+output: html_document
+---
+
+```{r setup, include=FALSE} 
+knitr::opts_chunk$set(warning = FALSE, message = FALSE, out.width = "100%", fig.height = 25) 
+```
+
+# Set up
+
+Data read, prepare base input, including functions for set up
+
+```{r packages, results='hide'}
+
+# packages
+packages <-  c("tidyverse", "modelr", "terra", "tmap", "hrbrthemes", "viridis", "goft", "MASS", "fitdistrplus", "kableExtra")
+lapply(packages, require, character.only = TRUE)
+
+
+countries <- adm10_simple_faoadded
+
+
+r_protein_from_AGB_kg_ha <- 
+  here("Data", "Intermediate_input","r_protein_from_AGB_kg_ha.tif") %>% 
+  rast()
+
+
+
+SI_grasses_5arcmin <- 
+  here("Data", "Input", "from_harddrive",
+       "SI_plants19_20_21_5arcmin.tif") %>% 
+  rast()
+
+
+
+# test with current herd structures
+r_protein_and_SI <- c(r_protein_from_AGB_kg_ha$current_herd_str, 
+                      SI_grasses_5arcmin)
+names(r_protein_and_SI) <- c("current_herd_str", "SI_plant19", "SI_plant20", "SI_plant21")
+
+
+
+```
+
+I had a little issue with some models failing or within safe wrapper returning null - way less successful models than expected based on original code from Johannes, so I investigated a little and there are some stray `Inf` values here and there. This function turns them to NA, so they can be easily filtered out.
+
+```{r replace infinite function}
+
+replace_inf <- function(df) {
+  df[is.na(df) | df == "Inf"] <- NA
+  return(df)
+}
+
+```
+
+crop and mask function
+
+```{r crop and mask - Johannes function}
+crop_and_mask <- function(r_data, df_cropmask_polygon){
+  r_data |> 
+    terra::crop(df_cropmask_polygon) |> 
+    terra::mask(df_cropmask_polygon) 
+}
+```
+
+prepare base input dataset - in essence a tibble with two columns, one for the ADMIN (so we can join back to countries with polygons) and the second column is nested tibbles with the data for each country.
+
+```{r base dataset to work with}
+
+# list of countries
+country_list <- countries %>%
+  mutate(country_list = map(ADMIN, ~filter(countries, ADMIN == .x))) %>%
+  pull(country_list, name = ADMIN)
+
+
+# raster for each country with Johannes crop and mask function. I have added terra::vect() to avoid incompatibility in some package versions between terra functions and sf objects
+country_raster_list <- map(country_list, ~crop_and_mask(r_protein_and_SI, terra::vect(.x)))
+
+countries <- countries %>% 
+  dplyr::select(ADMIN, ISO_A3_EH, REGION_UN, geom)
+
+# Convert to data frame
+data_list <- map(country_raster_list, ~as.data.frame(.x, xy = F, na.rm = T) %>% 
+            as_tibble())
+
+# replace Infinite values with NA to enable filtering them out. 
+data_list <- lapply(data_list, replace_inf)
+
+# turn the list of tibbles into a tibble with nested tibbles for each country. 
+base_input <- data_list %>%
+  tibble::enframe() %>% 
+  dplyr::rename(ADMIN = name, data = value) %>% 
+  mutate(data = map(data, ~(.x %>% filter(complete.cases(.)))))
+
+# tidy up the environment
+#rm(country_list, country_raster_list, r_protein_and_SI, data_list, r_protein_from_AGB_kg_ha, SI_grasses_5arcmin)
+
+```
+
+# Modelling
+Functions to run the models and collect output
+
+## set up the model functions
+
+initial model function and safe wrapper
+
+```{r test cell}
+
+t <- base_input$data[[1]]
+
+dep_var <- names(t)[1]
+ind_vars <- names(t)[-1]
+
+f <- paste(dep_var, "~", paste(ind_vars, collapse = " + "))
+
+tm <- lm(f, data = t)
+broom::glance(tm)
+broom::tidy(tm) %>% 
+  dplyr::select(term, estimate, p.value) %>% 
+  tidyr::pivot_wider(names_from = term, values_from = c(estimate, p.value)) %>% 
+  dplyr::select(contains(c("Intercept", ind_vars)))
+
+
+```
+
+
+```{r model functions}
+
+# must have first variable of the data frame as the dependent variables. All other variables must be intended as independent variables and will be included in the model. 
+country_model <- function(df) {
+  
+  dep_var <- names(df)[1]
+  ind_vars <- names(df)[-1]
+  
+  f <- paste(dep_var, "~", paste(ind_vars, collapse = " + "))
+  
+  model <- lm(f, data = df)
+  
+  return(model)
+}
+
+safe_country_model <- purrr::possibly(country_model, otherwise = NULL)
+
+
+
+```
+
+function to run model and arrange output columns
+This is very similar to Johannes initial function, but relies more on the tidy style keeping objects in a single tibble as far as possible with nested tibbles for each model and model output for each country, then unnesting to provide easier to analyse and visualise results.
+
+The final step is to join the output with the countries dataframe (maintained as a data.frame with sf objects to enable plotting - converting the sf objects to a tibble maintains their structure, but makes the sf objects less compatible with `tmap`.
+
+```{r run model function with output arrangements}
+
+run_model <- function(input_df, countries, prefix) {
+  
+  wd <- input_df %>% 
+  mutate(model = map(data, safe_country_model)) %>% 
+  mutate(glance = map(model, broom::glance)) %>% 
+  unnest(glance) %>% 
+  mutate(model_out = map(model, ~(.x %>% 
+                                    broom::tidy() %>% 
+                                    dplyr::select(term, estimate, p.value) %>% 
+                                    pivot_wider(names_from = term, 
+                                                values_from = c(estimate, p.value)) %>%
+                                    rename(estimate_intercept = "estimate_(Intercept)",
+                                           p.value_intercept = "p.value_(Intercept)")))) %>% 
+  unnest(model_out) %>% 
+  dplyr::select(ADMIN, contains(c("estimate", "p.value")), r.squared, adj.r.squared, AIC, 
+                BIC, nobs, )
+  
+  # names(wd)[2:length(names(wd))] <- paste0(prefix, names(wd)[2:length(names(wd))])
+  
+  wd <- dplyr::left_join(countries, wd, by = "ADMIN", multiple = "any", unmatched = "drop")
+  
+  return(wd)
+  
+}
+
+```
+
+remove outliers function -- this is different between crops and animals -- could be updated more universal
+
+```{r remove outliers function}
+
+
+
+
+remove_outliers <- function(df, lower, upper) {
+
+  df <- df %>%
+    dplyr::filter_at(vars(contains("current")), any_vars(dplyr::between(.,
+                                 quantile(., lower),
+                                 quantile(., upper))))
+
+}
+
+
+
+
+```
+
+tweak SI
+
+```{r tweak SI}
+
+# SI greater than...
+
+tweak_si <- function(df, si_gt) {
+  
+  df <- df %>% 
+    dplyr::filter_at(vars(contains("SI")), any_vars(. > si_gt))
+  
+}
+
+
+```
+
+```{r gamma input}
+
+# fit_gamma_dist <- function(df) {
+#   
+#   df <- na.omit(df)
+#   df <- as.data.frame(df)
+#   df[, "ls_protein_kg_ha"] <- qgamma(pnorm(df[, "crop_protein_kg_ha"], 
+#                                            mean = mean(df[, "crop_protein_kg_ha"], rm.na = T), sd = sd(df[, "crop_protein_kg_ha"])), 
+#   shape=.83, 
+#   rate=.01)
+#   
+#   df <- as.tibble(df)
+#   
+#   return(df)
+#   
+# }
+
+```
+
+
+## run the models
+
+
+Unfiltered (except NAs, NANs and Inf values.)
+
+```{r unfiltered model}
+
+m_base <- run_model(base_input, countries, "mBase_")
+
+base_input_hsi <- base_input %>% 
+    dplyr::mutate(data = map(data, ~(.x %>% tweak_si(., 0))))
+
+m_base_hsi <- run_model(base_input_hsi, countries, "mBase_hsi_")
+
+rm(base_input_hsi)
+
+```
+
+Exclude extremes - below 1 and above 99 quantiles [CAUTION - removing outliers is often indavisable without knowing what causes the outliers]
+
+Added caution - remove outliers removes the entire row. an alternative would be to turn the outlier value to 0. 
+
+```{r between 1 and 99}
+
+input_1_99 <- base_input %>% 
+  dplyr::mutate(data = map(data, ~(.x %>% remove_outliers(., 0.01, 0.99))))
+
+m1_99 <- run_model(input_1_99, countries, "m1_99_")
+
+input_1_99 <- input_1_99 %>% 
+  dplyr::mutate(data = map(data, ~(.x %>% tweak_si(., 0))))
+
+# hsi for higher suitability
+m1_99_hsi <- run_model(input_1_99, countries, "m1_99_hsi_")
+
+rm(input_1_99)
+
+```
+
+Exclude extremes - below 2 and above 98 quantiles [CAUTION - Not best practice to remove data that may be legitimate]
+
+```{r between 2 and 98}
+
+input_2_98 <- base_input %>% 
+  dplyr::mutate(data = map(data, ~(.x %>% remove_outliers(., 0.02, 0.98))))
+
+m2_98 <- run_model(input_2_98, countries, "m2_98_")
+
+input_2_98 <- input_2_98 %>% 
+  dplyr::mutate(data = map(data, ~(.x %>% tweak_si(., 0))))
+
+m2_98_hsi <- run_model(input_2_98, countries, "m2_98_hsi_")
+
+
+rm(input_2_98)
+
+```
+
+Exclude extremes - below 5 and above 95 quantiles [CAUTION - Inadvisable as a fair number of data are lost including likely valid data]
+
+```{r between 5 and 98}
+
+input_5_95 <- base_input %>% 
+  dplyr::mutate(data = map(data, ~(.x %>% remove_outliers(., 0.05, 0.95))))
+
+m5_95 <- run_model(input_5_95, countries, "m5_95_")
+
+input_5_95 <- input_5_95 %>% 
+  dplyr::mutate(data = map(data, ~(.x %>% tweak_si(., 0))))
+
+m5_95_hsi <- run_model(input_5_95, countries, "m5_95_hsi_")
+
+
+rm(input_5_95)
+
+```
+
+Exclude extremes - below 10 and above 90 quantiles [CAUTION - Very Inadvisable as lots of data are lost including likely valid data]
+
+```{r between 10 and 90}
+
+input_10_90 <- base_input %>% 
+  dplyr::mutate(data = map(data, ~(.x %>% remove_outliers(., 0.1, 0.9))))
+
+m10_90 <- run_model(input_10_90, countries, "m10_90_")
+
+input_10_90 <- input_10_90 %>% 
+  dplyr::mutate(data = map(data, ~(.x %>% tweak_si(., 0))))
+
+m10_90_hsi <- run_model(input_10_90, countries, "m10_90_hsi_")
+
+
+rm(input_10_90)
+
+```
+
+
+Exclude top 1% and top 5% and top 10% only
+
+
+```{r}
+# remove top 1% 
+input_0_99 <- base_input %>%
+  dplyr::mutate(data = map(data, ~(.x %>% remove_outliers(., 0.00, 0.99))))
+m0_99 <- run_model(input_0_99, countries, "m0_99_")
+input_0_99 <- input_0_99 %>%
+  dplyr::mutate(data = map(data, ~(.x %>% tweak_si(., 0))))
+m0_99_hsi <- run_model(input_0_99, countries, "m0_99_hsi_")
+
+# remove top 5% 
+input_0_95 <- base_input %>%
+  dplyr::mutate(data = map(data, ~(.x %>% remove_outliers(., 0.00, 0.95))))
+m0_95 <- run_model(input_0_95, countries, "m0_95_")
+input_0_95 <- input_0_95 %>%
+  dplyr::mutate(data = map(data, ~(.x %>% tweak_si(., 0))))
+m0_95_hsi <- run_model(input_0_95, countries, "m0_95_hsi_")
+
+# remove top 10% 
+input_0_90 <- base_input %>%
+  dplyr::mutate(data = map(data, ~(.x %>% remove_outliers(., 0.00, 0.90))))
+m0_90 <- run_model(input_0_90, countries, "m0_90_")
+input_0_90 <- input_0_90 %>%
+  dplyr::mutate(data = map(data, ~(.x %>% tweak_si(., 0))))
+m0_90_hsi <- run_model(input_0_90, countries, "m0_90_hsi_")
+
+```
+
+
+# View outputs from models
+
+View p-values. Unaltered SI left. SI > 0 on the right
+
+```{r some basic plots of pvalues, echo=FALSE}
+
+# pa <- tm_shape(m_base) +
+#   tm_polygons("mBase_pvalue_suitability")
+# 
+# pb <- tm_shape(m1_99) +
+#   tm_polygons("m1_99_pvalue_suitability")
+# 
+# pc <- tm_shape(m2_98) +
+#   tm_polygons("m2_98_pvalue_suitability")
+# 
+# pd <- tm_shape(m5_95) +
+#   tm_polygons("m5_95_pvalue_suitability")
+# 
+# pe <- tm_shape(m10_90) +
+#   tm_polygons("m10_90_pvalue_suitability")
+# 
+# ##
+# 
+# pa1 <- tm_shape(m_base_hsi) +
+#   tm_polygons("mBase_hsi_pvalue_suitability")
+# 
+# pb1 <- tm_shape(m1_99_hsi) +
+#   tm_polygons("m1_99_hsi_pvalue_suitability")
+# 
+# pc1 <- tm_shape(m2_98_hsi) +
+#   tm_polygons("m2_98_hsi_pvalue_suitability")
+# 
+# pd1 <- tm_shape(m5_95_hsi) +
+#   tm_polygons("m5_95_hsi_pvalue_suitability")
+# 
+# pe1 <- tm_shape(m10_90_hsi) +
+#   tm_polygons("m10_90_hsi_pvalue_suitability")
+# 
+# tmap_arrange(pa, pa1, pb, pb1, pc, pc1, pd, pd1, pe, pe1, ncol = 2)
+# 
+# rm(pa, pb, pc, pd, pe, pa1, pb1, pc1, pd1, pe)
+
+```
+
+View r-squared. Unaltered SI left. SI > 0 on the right
+
+```{r some basic plots of rsquared, echo=FALSE}
+
+# ra <- tm_shape(m_base) +
+#   tm_polygons("mBase_r.squared")
+# 
+# rb <- tm_shape(m1_99) +
+#   tm_polygons("m1_99_r.squared")
+# 
+# rc <- tm_shape(m2_98) +
+#   tm_polygons("m2_98_r.squared")
+# 
+# rd <- tm_shape(m5_95) +
+#   tm_polygons("m5_95_r.squared")
+# 
+# re <- tm_shape(m10_90) +
+#   tm_polygons("m10_90_r.squared")
+# 
+# ## hsi
+# 
+# ra1 <- tm_shape(m_base_hsi) +
+#   tm_polygons("mBase_hsi_r.squared")
+# 
+# rb1 <- tm_shape(m1_99_hsi) +
+#   tm_polygons("m1_99_hsi_r.squared")
+# 
+# rc1 <- tm_shape(m2_98_hsi) +
+#   tm_polygons("m2_98_hsi_r.squared")
+# 
+# rd1 <- tm_shape(m5_95_hsi) +
+#   tm_polygons("m5_95_hsi_r.squared")
+# 
+# re1 <- tm_shape(m10_90_hsi) +
+#   tm_polygons("m10_90_hsi_r.squared")
+# 
+# tmap_arrange(ra, ra1, rb, rb1, rc, rc1, rd, rd1, re, re1, ncol = 2)
+# 
+# rm(ra, rb, rc, rd, re, ra1, rb1, rc1, rd1, re1)
+```
+
+View AIC. Unaltered SI left. SI > 0 on the right
+
+```{r some basic plots of AIC, echo=FALSE}
+
+# aic_a <- tm_shape(m_base) +
+#   tm_polygons("mBase_AIC")
+# 
+# aic_b <- tm_shape(m1_99) +
+#   tm_polygons("m1_99_AIC")
+# 
+# aic_c <- tm_shape(m2_98) +
+#   tm_polygons("m2_98_AIC")
+# 
+# aic_d <- tm_shape(m5_95) +
+#   tm_polygons("m5_95_AIC")
+# 
+# aic_e <- tm_shape(m10_90) +
+#   tm_polygons("m10_90_AIC")
+# 
+# ## hsi
+# 
+# aic_a1 <- tm_shape(m_base_hsi) +
+#   tm_polygons("mBase_hsi_AIC")
+# 
+# aic_b1 <- tm_shape(m1_99_hsi) +
+#   tm_polygons("m1_99_hsi_AIC")
+# 
+# aic_c1 <- tm_shape(m2_98_hsi) +
+#   tm_polygons("m2_98_hsi_AIC")
+# 
+# aic_d1 <- tm_shape(m5_95_hsi) +
+#   tm_polygons("m5_95_hsi_AIC")
+# 
+# aic_e1 <- tm_shape(m10_90_hsi) +
+#   tm_polygons("m10_90_hsi_AIC")
+# 
+# tmap_arrange(aic_a, aic_a1, aic_b, aic_b1, aic_c, aic_c1, aic_d, aic_d1, aic_e, aic_e1, ncol = 2)
+# 
+# rm(aic_a, aic_b, aic_c, aic_d, aic_e, aic_a1, aic_b1, aic_c1, aic_d1, aic_e1)
+
+```
+
+
+## let's explore the distributions a bit futher.
+
+Nation box plot, without China
+
+```{r distributions, fig.height=500}
+
+# full <- left_join(countries, base_input, by = "ADMIN") %>% 
+#   select(ADMIN, REGION_UN, data) %>%
+#   dplyr::filter(!ADMIN == "China") %>%
+#   dplyr::filter(!ADMIN == "Taiwan") %>% 
+#   unnest(data)
+# 
+# box <- full %>% 
+#   ggplot(aes(x=ADMIN, y=crop_protein_kg_ha)) +
+#   geom_boxplot() +
+#   theme_ipsum() +
+#   theme(
+#     legend.position="none",
+#     plot.title = element_text(size=11)
+#   ) +
+#   ggtitle("Distribution") +
+#   xlab("") +
+#   coord_flip()
+# 
+# 
+# box
+
+```
+
+Continent Box Plot, without China
+
+```{r continent box plots, fig.height=100}
+
+# box_cont <- full %>%
+#   ggplot(aes(x=REGION_UN, y=crop_protein_kg_ha, fill=REGION_UN)) +
+#   geom_boxplot() +
+#   theme_ipsum() +
+#   theme(
+#     legend.position="none",
+#     plot.title = element_text(size=11)
+#   ) +
+#   ggtitle("Distribution") +
+#   xlab("") +
+#   coord_flip()
+# 
+# box_cont
+
+```
+
+
+```{r model summary function}
+
+# model_medians <- function(model) {
+# 
+#   tdf <-  model %>%
+#     sf::st_drop_geometry(.) %>%
+#     dplyr::select(contains(c(
+#         "estimate",
+#         "p.value",
+#         "r.squared",
+#         "AIC",
+#         "BIC",
+#         "statistic")))  # %>%dplyr::filter(complete.cases(.))
+# 
+#   tvec <- apply(tdf, 2, median, na.rm = TRUE)
+# 
+#   return(tvec)
+# 
+# }
+
+
+model_medians <- function(model) {
+
+  significant_countries <- sum(model$p.value < 0.05, na.rm = TRUE)
+  
+  tdf <-  model %>%
+    sf::st_drop_geometry(.) %>%
+    dplyr::select(contains(c(
+        "estimate",
+        "p.value",
+        "r.squared",
+        "AIC",
+        "BIC",
+        "statistic")))  
+
+  tvec <- apply(tdf, 2, median, na.rm = TRUE)
+  tvec["significant_countries"] <- significant_countries
+
+  return(tvec)
+
+}
+```
+
+```{r model summary}
+
+models <- list(
+  m_base = m_base, 
+  m_base_hsi = m_base_hsi,
+  m1_99 = m1_99, 
+  m1_99_hsi = m1_99_hsi, 
+  m0_99 = m0_99,
+  m0_99_hsi = m0_99_hsi,
+  m2_98 = m2_98, 
+  m2_98_hsi = m2_98_hsi,
+  m0_95 = m0_95,
+  m0_95_hsi = m0_95_hsi,
+  m5_95 = m5_95, 
+  m5_95_hsi = m5_95_hsi, 
+  m0_90 = m0_90,
+  m0_90_hsi = m0_90_hsi,
+  m10_90 = m10_90, 
+  m10_90_hsi = m10_90_hsi
+)
+
+
+models <- lapply(models, model_medians)
+
+summary_table <- dplyr::bind_rows(models, .id = "model_name") %>% 
+  dplyr::arrange(p.value) %>% 
+  dplyr::select(-p.value_intercept) %>% 
+  dplyr::relocate(p.value, .after = last_col())
+
+```
+
+
+
+```{r kable table}
+
+options(scipen = 999, digits = 10)
+
+# summary_table %>%  
+#   dplyr::mutate_if(is.numeric, funs(as.character(signif(., 3)))) %>% 
+#   kbl(caption = "Predicting livestock protein yield from cropland suitability index", digits = 4) %>%
+#   kable_classic(full_width = T, html_font = "Cambria")
+  
+#writexl::write_xlsx(summary_table, here("Data", "Supplementary", "AGB_protein_regressions_model_performances.xlsx"))
+
+
+# Save supplementary sheet as csv
+write.csv(summary_table, 
+          here("Data", "Supplementary", "AGB_protein_regressions_model_performances.csv"))
+
+
+
+
+
+
+
+
+# Lähdedata (summary_table) muokataan ja tallennetaan summary_table_appendix-muuttujaan
+summary_table_appendix <- summary_table %>% 
+  dplyr::select(model_name, adj.r.squared, AIC, BIC, significant_countries, statistic, p.value) %>%
+  dplyr::rename(F.statistic = statistic) %>%
+ dplyr::mutate(p.value = formatC(p.value, format = "e", digits = 1)) %>%
+  dplyr::mutate(across(where(is.numeric), ~ round(., digits = 2)))
+
+
+
+# Luo flextable ja tallenna se .docx-tiedostona
+summary_table_appendix %>% 
+  flextable::qflextable() %>%
+  flextable::fontsize(size = 8) %>%
+  flextable::save_as_docx(path =
+ here("Data", "Supplementary", "AGB_protein_regressions_model_performances_appendix.docx"))
+                            
+
+```
+
+
+

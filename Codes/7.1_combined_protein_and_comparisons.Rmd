@@ -1,0 +1,205 @@
+---
+title: 'Comparisons: grazing livestock and crops'
+author: "Johannes Piipponen"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+
+Data saved to folder Intermediate inputs
+
+
+
+# Calculate livestock contribution to total protein
+
+
+Update: calculated only for current herd structure.
+
+However, old codes below just in case one wants to explore this for different livestock species
+
+Grazing livestock's share of total protein production on agricultural land
+This map illustrates the percentage of protein produced by grazing livestock in relation to the combined protein production from both grazing livestock and the 27 SPAM food crops on agricultural land. It highlights the areas where grazing livestock plays a more significant role in contributing to the total protein production within agricultural systems.
+
+
+
+#added by reeti (make sure we use digestible rasters)
+```{r}
+# make sure we use digestible rasters
+r_protein_from_AGB_kg_perpix <- rast(here("Data", "Intermediate_input","r_protein_from_AGB_kg_perpix.tif"))
+r_protein_from_AGB_kg_ha <- rast(here("Data", "Intermediate_input","r_protein_from_AGB_kg_ha.tif"))
+
+r_prot_allcrops_sum_mt_perpix <- rast(here("Data", "Intermediate_input",
+                                              "protein_production_27crops_sum_mt_perpix.tif"))
+r_prot_allcrops_sum_kg_ha <- rast(here("Data", "Intermediate_input",
+                                              "protein_production_27crops_sum_kg_ha.tif"))
+```
+
+
+
+# First, plot protein production levels
+Both from AGB and SPAM, then also combined
+
+```{r}
+
+# calculate combined protein that we can get from a cell (combined = protein_grazing_livestock + protein_crops)
+r_protein_combined_kg_perpix <-
+  1000 * classify(r_prot_allcrops_sum_mt_perpix, cbind(NA, 0)) +
+  classify(r_protein_from_AGB_kg_perpix$current_herd_str, cbind(NA, 0))
+
+names(r_protein_combined_kg_perpix) <- "combined_protein"
+#plot(r_protein_combined_kg_perpix, main = "combined protein")'
+r_protein_combined_kg_perpix_0toNA <-
+  classify(r_protein_combined_kg_perpix, cbind(0, NA))
+
+
+pal_protein_lajolla <- scico(n = 6, palette = "lajolla", begin = 0.15, end = 1, direction = -1) 
+
+
+# PER PIX
+(plt_agb_and_crop_protein <-
+  create_index_map(r_index = c( r_prot_allcrops_sum_mt_perpix,
+                               r_protein_from_AGB_kg_perpix$current_herd_str/1000,
+                               r_protein_combined_kg_perpix_0toNA/1000),
+                   tocrs = "ESRI:54030",
+                   index_main_title = "Protein production from AGB and from SPAM food crops in 2010",
+                   index_label = "[kg/ha]",
+                   colorpal = pal_protein_lajolla,
+                   breakvals = c(0, 10, 50, 100, 250, 500, Inf),
+                   breaknames = c("0-10","10-50", "50-100",
+                                  "100-250","250-500",  ">500")))
+# # interpretation:
+# animals produce much less
+
+
+```
+
+# Grasing animals share of the total protein production
+
+```{r}
+
+# Grazing livestock's share of total protein production on agricultural land
+# share of the total protein that originates from livestock
+  ## first convert NA to 0
+r_protein_from_AGB_current_str_kg_perpix_NAto0 <- 
+  classify(r_protein_from_AGB_kg_perpix$current_herd_str, cbind(NA, 0))
+
+r_share_of_total_protein_livestock <- 
+  100* (r_protein_from_AGB_current_str_kg_perpix_NAto0 /
+          r_protein_combined_kg_perpix)
+
+
+qtm(r_share_of_total_protein_livestock, title = "Contribution of livestock to total protein production")
+ # just shows that gl area >> cl area
+
+pal_share <-  scico(n = 10, palette = "roma", begin = 0.1, end = 0.9, direction = -1) # change name?
+
+create_index_map(r_index = r_share_of_total_protein_livestock , 
+                     tocrs = "ESRI:54030",
+                     index_main_title = "Grazing livestock share of tot protein prod",
+                     index_label = "[%]",
+                     colorpal = pal_share,
+                     colorNA = "NA",
+                     breakvals = c(0, 10, 25, 50, 75, 90, 100),
+                     breaknames = c("<10", "10-25", "25-50","50-75","75-90", "90-100"))
+
+
+
+```
+
+
+
+
+# Protein kg per ha for figures
+
+(better plots in figures)
+
+```{r}
+# total combined protein per ha
+r_protein_from_AGB_current_str_kg_ha_NAto0 <-
+  classify(r_protein_from_AGB_kg_ha$current_herd_str, cbind(NA,0))
+  
+r_prot_allcrops_sum_kg_ha_NAto0 <-
+  classify(r_prot_allcrops_sum_kg_ha, cbind(NA,0))
+
+
+r_protein_combined_kg_ha <- 
+  r_protein_from_AGB_current_str_kg_ha_NAto0 +
+  r_prot_allcrops_sum_kg_ha_NAto0
+
+
+# Estimate total fraction of grazing land gl and cropland cl
+# this is also calculated in get_intermediate_data
+r_fraction_gl_cl_total <- r_fraction_gl_NAto0 + r_fraction_cl_NAto0 
+r_fraction_gl_cl_total[r_fraction_gl_cl_total>1] <- 1 # # cannot be over 1!
+r_fraction_gl_cl_total_NAto0 <- classify(r_fraction_gl_cl_total, cbind(NA,0)) # totally same as above!
+r_fraction_gl_cl_total_0toNA <- classify(r_fraction_gl_cl_total, cbind(0,NA))
+
+r_protein_combined_kg_ha <-
+  mask(r_protein_combined_kg_ha, 
+       r_fraction_gl_cl_total_0toNA) # focus only on our study area
+
+```
+
+
+
+# Global 
+digestibility explains difference between old and new value
+```{r}
+# Total combined protein
+global(r_protein_combined_kg_perpix, "sum", na.rm = T)/1e9 
+
+
+
+
+
+(1e12 * global(r_protein_combined_kg_perpix, "sum", na.rm = T)/1e9) /
+   6869581990 / # persons
+  365 
+
+
+# how many people can be fed with this?
+#((1e12 * global(r_protein_combined_kg_perpix, "sum", na.rm = T)/1e9) / # grams (mmt = 1e9 kg)
+
+# ((1000 * global(r_protein_combined_kg_perpix, "sum", na.rm = T)) / # grams of protein produced
+#   (1000* foodBalanceSheets_semiraw %>% filter(Area == "World", Item == "Population") %>% pull(Y2020)) / # number of persons in 2020
+#   365 ) /# days in a year
+#   (0.8*70) # protein need in 
+# 
+
+```
+
+
+
+
+# Save rasters
+
+```{r}
+# -------------------------------------------- save rasters we need
+writeRaster(r_protein_combined_kg_ha,
+            filename = here("Data", "Intermediate_input",
+                            "r_protein_combined_kg_ha.tif"),
+            overwrite = TRUE)
+
+ 
+writeRaster(r_protein_combined_kg_perpix,
+            filename = here("Data", "Intermediate_input",
+                            "r_protein_combined_kg_perpix.tif"),
+            overwrite = TRUE)
+
+
+################################## shares
+writeRaster(r_share_of_total_protein_livestock,
+            filename = here("Data", "Intermediate_input",
+                            "r_share_of_total_protein_livestock.tif"),
+            overwrite = TRUE)
+
+
+```
+
+
+
+
+
+
+
+
